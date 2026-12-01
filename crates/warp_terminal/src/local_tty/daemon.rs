@@ -386,7 +386,7 @@ async fn watch_once(
 }
 
 pub use swarm_client::swarm_proto::{
-    check_restart_command, clean_text, is_unsafe_char, BlockedKind, ProgramStatus, SearchHit, SessionHits, StatusRecord, StatusState,
+    check_restart_command, clean_text, is_unsafe_char, BlockedKind, Notification, ProgramStatus, SearchHit, SessionHits, StatusRecord, StatusState,
 };
 
 /// Calls `on_change` with what the programs in `host`'s sessions report about
