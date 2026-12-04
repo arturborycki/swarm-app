@@ -31,7 +31,14 @@ pub struct SwarmSessions {
     status_tx: async_channel::Sender<(Host, Vec<(String, daemon::ProgramStatus)>)>,
     /// `swarmctl up` runs (host, token) already seen, so each opens once.
     layouts_seen: BTreeSet<(Host, String)>,
+    /// When each session last made a notification, by (host, session id):
+    /// a busy agent session would otherwise notify about every step.
+    last_notified: BTreeMap<(Host, String), u64>,
 }
+
+/// A session notifies at most once in this long, except when it needs the
+/// user (a permission, a question, a login).
+const NOTIFY_QUIET_MS: u64 = 60_000;
 
 /// A session's state as tabs and the sidebar show it: each has its own shape
 /// as well as a color, so it reads without color too.
@@ -239,6 +246,7 @@ impl SwarmSessions {
             status_loaded: BTreeSet::new(),
             status_tx,
             layouts_seen: BTreeSet::new(),
+            last_notified: BTreeMap::new(),
         };
         if super::use_daemon_sessions() {
             me.start_watching(None);
@@ -286,7 +294,11 @@ impl SwarmSessions {
                 self.statuses.insert((host.clone(), id), status);
             }
         }
-        for (daemon_id, title, body) in news {
+        let now = swarm_now_ms();
+        news.retain(|(id, _, _, urgent)| {
+            may_notify(self.last_notified.entry((host.clone(), id.clone())).or_insert(0), now, *urgent)
+        });
+        for (daemon_id, title, body, _) in news {
             announce(format!("{title}: {body}"), ctx);
             let warp_session_id = self
                 .sessions_on(host.as_deref())
@@ -308,7 +320,7 @@ impl SwarmSessions {
         id: &str,
         old: Option<&daemon::ProgramStatus>,
         new: &daemon::ProgramStatus,
-    ) -> Vec<(String, String, String)> {
+    ) -> Vec<(String, String, String, bool)> {
         let name = self
             .sessions_on(host)
             .iter()
@@ -341,12 +353,12 @@ impl SwarmSessions {
                     (daemon::StatusState::Blocked, None) => "Waiting for you".into(),
                     _ => app.clone().unwrap_or_default(),
                 });
-                news.push((id.to_string(), title, body));
+                news.push((id.to_string(), title, body, r.state == daemon::StatusState::Blocked));
             }
         }
-        if let Some(n) = new.notification.as_ref().filter(|n| old.and_then(|o| o.notification.as_ref()).map(|o| o.at_ms) != Some(n.at_ms)) {
+        if let Some(n) = new_notification(old, new) {
             let title = if n.title.is_empty() { name.clone() } else { format!("{} · {name}", n.title) };
-            news.push((id.to_string(), title, n.body.clone()));
+            news.push((id.to_string(), title, n.body.clone(), false));
         }
         news
     }
@@ -778,7 +790,23 @@ fn announce(text: String, ctx: &mut ModelContext<SwarmSessions>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionMark, SessionStatus};
+    use super::{may_notify, new_notification, SessionMark, SessionStatus};
+    use warp_terminal::local_tty::daemon;
+
+    #[test]
+    fn noisy_notifications_are_left_out() {
+        let note = |title: &str, at_ms| daemon::Notification { title: title.into(), body: "{}".into(), at_ms };
+        let mut st = daemon::ProgramStatus { notification: Some(note("Build", 1)), ..Default::default() };
+        assert!(new_notification(None, &st).is_some());
+        assert!(new_notification(Some(&st.clone()), &st).is_none(), "seen already");
+        st.notification = Some(note("warp://cli-agent", 2));
+        assert!(new_notification(None, &st).is_none(), "meant for a program");
+        let mut last = 0;
+        assert!(may_notify(&mut last, 100_000, false));
+        assert!(!may_notify(&mut last, 130_000, false), "within a minute");
+        assert!(may_notify(&mut last, 131_000, true), "needs the user");
+        assert!(may_notify(&mut last, 200_000, false));
+    }
 
     fn status(name: Option<&str>, cwd: Option<&str>) -> SessionStatus {
         SessionStatus {
@@ -846,4 +874,37 @@ mod tests {
         assert_eq!(s.detail(Some("cargo build".to_string())), "cargo build · exit 101");
         assert_eq!(s.detail(None), "exit 101");
     }
+}
+
+/// The program's own new notification (OSC 9, 777, 99) worth passing on:
+/// not one meant for another terminal (`warp://…`, which a daemon older
+/// than this app may pass on), and none while the program reports its state
+/// to Swarm, which already says when it needs the user or finished.
+fn new_notification<'a>(old: Option<&daemon::ProgramStatus>, new: &'a daemon::ProgramStatus) -> Option<&'a daemon::Notification> {
+    let n = new.notification.as_ref()?;
+    if old.and_then(|o| o.notification.as_ref()).map(|o| o.at_ms) == Some(n.at_ms) {
+        return None;
+    }
+    let reports_state = new.records.iter().any(|r| r.app.is_some());
+    (!reports_state && !is_machine_message(&n.title)).then_some(n)
+}
+
+/// Whether a session that last notified at `*last` may notify now, and if
+/// so, notes that it did. `urgent` (it needs the user) always may.
+fn may_notify(last: &mut u64, now: u64, urgent: bool) -> bool {
+    if !urgent && now.saturating_sub(*last) < NOTIFY_QUIET_MS {
+        return false;
+    }
+    *last = now;
+    true
+}
+
+/// A notification meant for a program, not a person: Claude Code's Warp
+/// plugin, for one, sends its events as `warp://cli-agent` notifications.
+fn is_machine_message(title: &str) -> bool {
+    title.starts_with("warp://")
+}
+
+fn swarm_now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
