@@ -332,8 +332,12 @@ pub fn session_ended_with_error(
         ExitReason::ShellProcessExited { status: ObservedExitStatus::Signal(signal) } => format!("signal {signal}"),
         _ => return None,
     };
-    let id = sessions::SwarmSessions::as_ref(app).daemon_id_for(warp_session_id)?;
-    (!warp_terminal::local_tty::daemon::was_terminated(&id)).then_some(detail)
+    let swarm_sessions = sessions::SwarmSessions::as_ref(app);
+    let id = swarm_sessions.daemon_id_for(warp_session_id)?;
+    // A shell ends with the status of the last command it ran, not an error of its own.
+    let shell_exit = matches!(reason, ExitReason::ShellProcessExited { status: ObservedExitStatus::Code(_) })
+        && swarm_sessions.session_runs_a_shell(&id);
+    (!shell_exit && !warp_terminal::local_tty::daemon::was_terminated(&id)).then_some(detail)
 }
 
 #[cfg(not(unix))]

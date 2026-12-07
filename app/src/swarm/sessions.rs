@@ -388,6 +388,9 @@ impl SwarmSessions {
             let was_running = previous.iter().any(|p| p.id == s.id && p.is_running()) && !daemon::was_terminated(&s.id);
             if let (true, daemon::SessionState::Exited { code, signal, .. }) = (was_running, &s.state) {
                 let failed = match (code, signal) {
+                    // A shell ends with the status of the last command it ran, so its code says
+                    // nothing about the session.
+                    (Some(_), _) if runs_a_shell(&s.command) => None,
                     (Some(c), _) => (*c != 0).then(|| format!("exited with code {c}")),
                     (None, Some(sig)) => Some(format!("was killed by signal {sig}")),
                     _ => None,
@@ -681,6 +684,11 @@ impl SwarmSessions {
             .map(|s| s.id.clone())
     }
 
+    /// Whether the daemon session `daemon_id` is an interactive shell (see [`runs_a_shell`]).
+    pub fn session_runs_a_shell(&self, daemon_id: &str) -> bool {
+        self.by_host.values().flatten().find(|s| s.id == daemon_id).is_some_and(|s| runs_a_shell(&s.command))
+    }
+
     fn on_unseen_output(&mut self, daemon_id: String, ctx: &mut ModelContext<Self>) {
         let warp_session_id = self
             .by_host
@@ -790,8 +798,23 @@ fn announce(text: String, ctx: &mut ModelContext<SwarmSessions>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{may_notify, new_notification, SessionMark, SessionStatus};
+    use super::{may_notify, new_notification, runs_a_shell, SessionMark, SessionStatus};
     use warp_terminal::local_tty::daemon;
+
+    #[test]
+    fn shells_are_told_from_commands() {
+        let cmd = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(runs_a_shell(&[]));
+        assert!(runs_a_shell(&cmd(&["/bin/zsh", "-c", "exec -a -zsh '/bin/zsh' -g --no-rcs"])));
+        assert!(runs_a_shell(&cmd(&["/bin/bash", "-c", "exec -a bash '/opt/homebrew/bin/bash' --rcfile <(echo x)"])));
+        assert!(runs_a_shell(&cmd(&["/opt/homebrew/bin/fish", "--no-config", "-c", "exec '/opt/homebrew/bin/fish' --login"])));
+        assert!(runs_a_shell(&cmd(&["pwsh", "-NoLogo", "-NoExit", "-Command", "init"])));
+        assert!(runs_a_shell(&cmd(&["-zsh"])));
+        assert!(runs_a_shell(&cmd(&["/bin/bash", "-l"])));
+        assert!(!runs_a_shell(&cmd(&["cargo", "build"])));
+        assert!(!runs_a_shell(&cmd(&["/bin/sh", "-c", "make test"])));
+        assert!(!runs_a_shell(&cmd(&["/bin/zsh", "-c", "exec npm run dev"])));
+    }
 
     #[test]
     fn noisy_notifications_are_left_out() {
@@ -903,6 +926,37 @@ fn may_notify(last: &mut u64, now: u64, urgent: bool) -> bool {
 /// plugin, for one, sends its events as `warp://cli-agent` notifications.
 fn is_machine_message(title: &str) -> bool {
     title.starts_with("warp://")
+}
+
+/// Whether a session's command is an interactive shell rather than a program
+/// run in one: the login shell (no command), a shell given no `-c`, or the
+/// `<shell> -c "exec … <shell> …"` the app starts terminals with.
+fn runs_a_shell(command: &[String]) -> bool {
+    const SHELLS: &[&str] = &["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "pwsh", "elvish", "xonsh"];
+    let is_shell = |word: &str| {
+        let word = word.trim_matches(|c| c == '\'' || c == '"');
+        let name = word.rsplit('/').next().unwrap_or(word).trim_start_matches('-');
+        SHELLS.contains(&name)
+    };
+    let Some(program) = command.first() else { return true };
+    if !is_shell(program) {
+        return false;
+    }
+    if command.iter().any(|a| a == "-NoExit") {
+        return true;
+    }
+    let Some(at) = command.iter().position(|a| a == "-c") else { return true };
+    let Some(script) = command.get(at + 1).and_then(|s| s.strip_prefix("exec ")) else { return false };
+    let mut words = script.split_whitespace();
+    while let Some(word) = words.next() {
+        match word {
+            "-a" => {
+                words.next();
+            }
+            _ => return is_shell(word),
+        }
+    }
+    false
 }
 
 fn swarm_now_ms() -> u64 {
