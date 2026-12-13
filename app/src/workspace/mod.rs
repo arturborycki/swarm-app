@@ -980,6 +980,9 @@ pub fn init(app: &mut AppContext) {
         EditableBinding::new("swarm:connect_host", "Connect to host…", WorkspaceAction::SwarmShowConnect)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),
+        EditableBinding::new("swarm:reload_config", "Reload configuration (init.lua)", WorkspaceAction::SwarmReloadLuaConfig)
+            .with_group(bindings::BindingGroup::Settings.as_str())
+            .with_context_predicate(id!("Workspace")),
     ]);
 
     app.register_editable_bindings([EditableBinding::new(

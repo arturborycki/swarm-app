@@ -46,6 +46,8 @@ async fn run_swarmctl_agents(swarmctl: &std::path::Path, host: Option<&str>, sub
 #[path = "view_tests.rs"]
 pub(crate) mod tests;
 #[cfg(unix)]
+mod swarm_lua;
+#[cfg(unix)]
 mod swarm_tools;
 mod vertical_tabs;
 #[cfg(target_family = "wasm")]
@@ -4200,6 +4202,7 @@ impl Workspace {
         #[cfg(unix)]
         if crate::swarm::use_daemon_sessions() {
             self.schedule_swarm_update_check(std::time::Duration::from_secs(10), ctx);
+            self.schedule_swarm_lua_poll(ctx);
         }
         match workspace_setting {
             NewWorkspaceSource::Reattach { tabs } => {
@@ -27961,6 +27964,18 @@ impl TypedActionView for Workspace {
             SwarmRestartSession(_) => {}
             #[cfg(unix)]
             SwarmCheckForUpdates => self.check_for_swarm_updates(false, ctx),
+            #[cfg(unix)]
+            SwarmLuaKey(index) => self.swarm_lua_key(*index, ctx),
+            #[cfg(not(unix))]
+            SwarmLuaKey(_) => {}
+            #[cfg(unix)]
+            SwarmRunLuaAction(name) => self.swarm_run_lua_action(name.clone(), ctx),
+            #[cfg(not(unix))]
+            SwarmRunLuaAction(_) => {}
+            #[cfg(unix)]
+            SwarmReloadLuaConfig => self.swarm_reload_lua_config(true, ctx),
+            #[cfg(not(unix))]
+            SwarmReloadLuaConfig => {}
             #[cfg(not(unix))]
             SwarmCheckForUpdates => {}
             #[cfg(unix)]
@@ -29146,6 +29161,10 @@ impl View for Workspace {
 
         if NetworkStatus::as_ref(app).is_online() {
             context.set.insert("IsOnline");
+        }
+        #[cfg(unix)]
+        for flag in crate::swarm::lua_config::context_flags() {
+            context.set.insert(flag);
         }
 
         if AISettings::as_ref(app).is_any_ai_enabled(app) {

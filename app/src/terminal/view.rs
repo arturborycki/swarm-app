@@ -28195,6 +28195,7 @@ impl TypedActionView for TerminalView {
             | SwarmCopyModeYank
             | SwarmCopyModeExit
             | SwarmSendPrefix(_)
+            | SwarmSendBytes(_)
             | SwarmResizeModeEnter
             | SwarmResizeModeExit
             | InsertMostRecentCommandCorrection
@@ -28744,6 +28745,17 @@ impl TypedActionView for TerminalView {
                 }
             }
             SwarmCopyModeExit => self.swarm_copy_mode_exit(ctx),
+            SwarmSendBytes(bytes) => {
+                if self.is_long_running() {
+                    self.write_to_pty(bytes.clone(), ctx);
+                } else if let [byte @ (0x01 | 0x02)] = bytes.as_slice() {
+                    let editor = self.input.as_ref(ctx).editor().clone();
+                    editor.update(ctx, |editor, ctx| match byte {
+                        0x01 => editor.move_to_line_start(ctx),
+                        _ => editor.move_left(false, ctx),
+                    });
+                }
+            }
             SwarmSendPrefix(byte) => {
                 if self.is_long_running() {
                     self.write_to_pty(vec![*byte], ctx);

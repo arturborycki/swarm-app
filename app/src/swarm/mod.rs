@@ -79,6 +79,8 @@ pub mod picker;
 pub mod sessions;
 pub mod updates;
 #[cfg(unix)]
+pub mod lua_config;
+#[cfg(unix)]
 pub mod widgets;
 
 /// Swarm's own window chrome (title bar, session menus) instead of Warp's.

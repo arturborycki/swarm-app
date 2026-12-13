@@ -22,7 +22,7 @@ fn swarmctl() -> Option<PathBuf> {
     daemon::bundled_swarmd_dir(&daemon::local_platform()).map(|d| d.join("swarmctl"))
 }
 
-fn swarmctl_command(host: Option<&str>) -> Option<std::process::Command> {
+pub(super) fn swarmctl_command(host: Option<&str>) -> Option<std::process::Command> {
     let mut command = std::process::Command::new(swarmctl()?);
     if let Some(host) = host {
         command.arg("--host").arg(host);

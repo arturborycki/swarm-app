@@ -3534,6 +3534,13 @@ impl AppContext {
                     } => {
                         self.dispatch_typed_action_for_view(window_id, view_id, action.as_ref());
                     }
+                    Effect::SharedTypedAction {
+                        window_id,
+                        view_id,
+                        action,
+                    } => {
+                        self.dispatch_typed_action_for_view(window_id, view_id, action.as_ref());
+                    }
                     Effect::GlobalAction {
                         name,
                         location,

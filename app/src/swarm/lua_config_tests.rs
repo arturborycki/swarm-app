@@ -1,0 +1,97 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn keys_become_keymap_keystrokes() {
+    assert_eq!(keystroke_variants("cmd+d").unwrap(), vec!["cmd-d"]);
+    assert_eq!(
+        keystroke_variants("ctrl+alt+left").unwrap(),
+        vec!["ctrl-alt-left"]
+    );
+    assert_eq!(
+        keystroke_variants("shift+cmd+d").unwrap(),
+        vec!["shift-cmd-D", "shift-cmd-d"]
+    );
+    assert_eq!(
+        keystroke_variants("shift+5").unwrap(),
+        vec!["shift-%", "%", "shift-5"]
+    );
+    assert_eq!(keystroke_variants("ctrl+[KeyA]").unwrap(), vec!["ctrl-a"]);
+    assert!(keystroke_variants("f24").is_err());
+    for v in keystroke_variants("shift+cmd+=").unwrap() {
+        warpui::keymap::Keystroke::parse(&v).unwrap();
+    }
+}
+
+#[test]
+fn sequences_spell_out_each_variant() {
+    let v = sequence_variants(&["ctrl+b".into(), "shift+'".into()]).unwrap();
+    assert_eq!(v, vec!["ctrl-b shift-\"", "ctrl-b \"", "ctrl-b shift-'"]);
+}
+
+#[test]
+fn short_names_map_to_the_apps_actions() {
+    assert_eq!(
+        app_action("pane.split", &json!({"direction": "down"})),
+        Ok(Target::App("pane_group:add_down".into()))
+    );
+    assert_eq!(
+        app_action("pane.split", &json!({})),
+        Ok(Target::App("pane_group:add_right".into()))
+    );
+    assert_eq!(
+        app_action("tab.goto", &json!({"index": 3})),
+        Ok(Target::App("workspace:activate_third_tab".into()))
+    );
+    assert_eq!(
+        app_action("workspace:new_tab", &json!(null)),
+        Ok(Target::App("workspace:new_tab".into()))
+    );
+    assert_eq!(
+        app_action(
+            "client.mode.enter",
+            &json!({"name": "resize", "once": true})
+        ),
+        Ok(Target::ModeEnter {
+            name: "resize".into(),
+            once: true
+        })
+    );
+    assert_eq!(
+        app_action("scratch", &json!(null)),
+        Ok(Target::Custom("scratch".into()))
+    );
+    assert!(app_action("pane.bogus", &json!(null)).is_err());
+    assert!(app_action("pane.split", &json!({"direction": "sideways"})).is_err());
+}
+
+#[test]
+fn keys_for_the_terminal() {
+    assert_eq!(key_bytes("ctrl+b").unwrap(), vec![2]);
+    assert_eq!(key_bytes("ctrl+l").unwrap(), vec![12]);
+    assert_eq!(key_bytes("alt+b").unwrap(), b"\x1bb".to_vec());
+    assert_eq!(key_bytes("enter").unwrap(), b"\r".to_vec());
+    assert!(key_bytes("ctrl+bogus").is_err());
+}
+
+#[test]
+fn swarmctls_output_parses() {
+    let c = parse(br#"{"path":"/x/init.lua","exists":true,"bindings":[{"key":"resize/left","mode":"resize","keys":["left"],"action":"pane.resize","args":{"direction":"left"},"source":"init.lua:3"}],"removals":[],"modes":{"resize":{"exclusive":true}},"actions":{"dev":{"name":"dev","title":"Dev","category":"Actions","keywords":[],"args":null,"repeats":false,"hidden":false,"source":"init.lua:5"}},"settings":{"keys.prefix":"ctrl-b"},"diagnostics":[{"level":"error","source":"init.lua:9","message":"bad"}]}"#).unwrap();
+    assert_eq!(c.bindings[0].mode.as_deref(), Some("resize"));
+    assert!(c.modes["resize"].exclusive);
+    assert_eq!(c.errors().count(), 1);
+}
+
+#[test]
+fn modes_stack_and_once_leaves() {
+    MODES.lock().unwrap().clear();
+    enter_mode("a", false);
+    enter_mode("b", true);
+    after_key_in("b");
+    assert_eq!(
+        MODES.lock().unwrap().last().map(|m| m.0.clone()),
+        Some("a".to_string())
+    );
+    exit_mode(true);
+    assert!(MODES.lock().unwrap().is_empty());
+}

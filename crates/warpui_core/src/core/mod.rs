@@ -222,6 +222,12 @@ pub enum Effect {
         view_id: EntityId,
         action: Box<dyn Action>,
     },
+    /// swarm-term: a binding's shared action (from the keymap), run once the current update ends.
+    SharedTypedAction {
+        window_id: WindowId,
+        view_id: EntityId,
+        action: std::sync::Arc<dyn Action>,
+    },
     GlobalAction {
         name: &'static str,
         location: &'static std::panic::Location<'static>,
