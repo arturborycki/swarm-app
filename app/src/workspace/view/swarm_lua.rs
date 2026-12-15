@@ -347,6 +347,8 @@ impl Workspace {
             );
         }
 
+        lua_config::set_links(&config.links);
+        lua_config::set_segments(&config.segments);
         let bound = config.bindings.len();
         let actions = config.actions.values().filter(|a| !a.hidden).count();
         let exists = config.exists;
@@ -449,6 +451,12 @@ impl Workspace {
     }
 
     /// Runs a custom action from the command palette.
+    /// A clicked `swarm.link` match: its action, with the match as arguments.
+    pub(super) fn swarm_run_lua_link(&mut self, name: String, args: &str, ctx: &mut ViewContext<Self>) {
+        let args = serde_json::from_str(args).unwrap_or_else(|_| serde_json::json!({}));
+        self.swarm_run_lua_action_with(name, args, "link", None, ctx);
+    }
+
     pub(super) fn swarm_run_lua_action(&mut self, name: String, ctx: &mut ViewContext<Self>) {
         self.swarm_run_lua_action_with(name, serde_json::json!({}), "palette", None, ctx);
     }

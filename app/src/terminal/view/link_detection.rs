@@ -406,6 +406,13 @@ impl super::TerminalView {
 
         let (hyperlink_at_point, url_at_point, new_fragment_boundary) = {
             let model = self.model.lock();
+            // swarm-term: init.lua's `swarm.link` rules come before the app's own detection.
+            let patterns = crate::swarm::lua_config::link_patterns();
+            let pattern_link = if patterns.is_empty() || model.hyperlink_at_point(position).is_some() {
+                None
+            } else {
+                model.pattern_link_at_point(position, &patterns)
+            };
             // OSC 8 wins over auto-detected URLs on the same cell, so check for
             // a hyperlink first and only run the urlocator scan when no OSC 8
             // span covers `position`.
@@ -416,7 +423,11 @@ impl super::TerminalView {
                 None
             };
             (
-                hyperlink_at_point,
+                hyperlink_at_point.or_else(|| {
+                    pattern_link.map(|(index, link, groups)| {
+                        (link, swarm_link_uri(index, &groups))
+                    })
+                }),
                 url_at_point,
                 model.fragment_boundary_at_point(position),
             )
@@ -518,7 +529,8 @@ impl super::TerminalView {
                 ctx.open_url(&uri);
             }
             GridHighlightedLink::Hyperlink { uri, .. } => {
-                self.open_hyperlink_uri(uri, ctx);
+                let uri = uri.clone();
+                self.open_hyperlink_uri(&uri, ctx);
             }
         };
     }
@@ -799,3 +811,59 @@ impl super::TerminalView {
 #[cfg(all(test, feature = "local_fs"))]
 #[path = "link_detection_tests.rs"]
 mod tests;
+
+/// swarm-term: the URI a `swarm.link` match is highlighted with; opening it
+/// asks the rule again (`open_swarm_link`).
+fn swarm_link_uri(index: usize, groups: &[Option<String>]) -> String {
+    let payload = serde_json::json!({ "rule": index, "groups": groups });
+    format!("swarm-link:{}", urlencoding::encode(&payload.to_string()))
+}
+
+impl super::TerminalView {
+    /// Opens a `swarm-link:` URI: a URL, a file in the editor, or an action.
+    /// Returns false for any other URI.
+    pub(super) fn open_swarm_link(&mut self, uri: &str, ctx: &mut ViewContext<Self>) -> bool {
+        use crate::swarm::lua_config::{LinkTarget, current_link_target};
+        let Some(rest) = uri.strip_prefix("swarm-link:") else {
+            return false;
+        };
+        let Ok(decoded) = urlencoding::decode(rest) else {
+            return true;
+        };
+        let Ok(payload) = serde_json::from_str::<serde_json::Value>(&decoded) else {
+            return true;
+        };
+        let index = payload["rule"].as_u64().unwrap_or(u64::MAX) as usize;
+        let groups: Vec<Option<String>> = payload["groups"]
+            .as_array()
+            .map(|a| a.iter().map(|g| g.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let cwd = self.pwd().map(std::path::PathBuf::from);
+        match current_link_target(index, &groups, cwd.as_deref()) {
+            Some(LinkTarget::Url(url)) => {
+                if url::Url::parse(&url).is_ok() {
+                    ctx.open_url(&url);
+                }
+            }
+            #[cfg(feature = "local_fs")]
+            Some(LinkTarget::File { path, line, column }) => {
+                let line_and_column = line.map(|line_num| LineAndColumnArg {
+                    line_num,
+                    column_num: column,
+                });
+                self.open_file_path(path, line_and_column, ctx);
+            }
+            #[cfg(not(feature = "local_fs"))]
+            Some(LinkTarget::File { .. }) => {}
+            Some(LinkTarget::Action { name, args }) => {
+                ctx.dispatch_typed_action(&crate::workspace::WorkspaceAction::SwarmRunLuaLink {
+                    name,
+                    args: args.to_string(),
+                });
+            }
+            None => {}
+        }
+        ctx.notify();
+        true
+    }
+}

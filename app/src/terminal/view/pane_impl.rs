@@ -778,10 +778,11 @@ impl TerminalView {
             let id = self.active_block_session_id()?;
             let status = crate::swarm::sessions::SwarmSessions::as_ref(app).status_for(id.as_u64())?;
             let host = status.host.clone().unwrap_or_else(|| "This Mac".to_string());
-            match &status.badge {
-                Some(badge) => Some(format!("{} · {badge} · {host}", status.display_name())),
-                None => Some(format!("{} · {host}", status.display_name())),
-            }
+            let mut parts = vec![status.display_name()];
+            parts.extend(status.badge.clone());
+            parts.extend(status.segments.iter().cloned());
+            parts.push(host);
+            Some(parts.join(" · "))
         }
         #[cfg(not(unix))]
         {

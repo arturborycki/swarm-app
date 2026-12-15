@@ -37,8 +37,191 @@ pub struct Config {
     pub actions: BTreeMap<String, Action>,
     #[serde(default)]
     pub settings: BTreeMap<String, serde_json::Value>,
+    /// `swarm.link` rules: output that matches becomes a link.
+    #[serde(default)]
+    pub links: Vec<LinkRule>,
+    /// `swarm.segment` declarations: text shown in a session's pane header.
+    #[serde(default)]
+    pub segments: Vec<SegmentDef>,
     #[serde(default)]
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct LinkRule {
+    pub pattern: String,
+    /// `file`, `url` or `action`.
+    pub open: String,
+    #[serde(default)]
+    pub target: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct SegmentDef {
+    pub name: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default = "right")]
+    pub align: String,
+}
+
+fn right() -> String {
+    "right".into()
+}
+
+/// What clicking a `swarm.link` match does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkTarget {
+    Url(String),
+    File {
+        path: PathBuf,
+        line: Option<usize>,
+        column: Option<usize>,
+    },
+    Action {
+        name: String,
+        args: serde_json::Value,
+    },
+}
+
+/// The current load's link rules, compiled (cleared by a load without any).
+static LINKS: Mutex<Vec<(regex::Regex, LinkRule)>> = Mutex::new(Vec::new());
+
+/// Compiles and keeps `rules` for the terminal views. Bad patterns are
+/// skipped (swarmctl reported them already).
+pub fn set_links(rules: &[LinkRule]) {
+    let compiled = rules
+        .iter()
+        .filter_map(|r| regex::Regex::new(&r.pattern).ok().map(|re| (re, r.clone())))
+        .collect();
+    if let Ok(mut l) = LINKS.lock() {
+        *l = compiled;
+    }
+}
+
+/// The link patterns, in rule order (cheap clones).
+pub fn link_patterns() -> Vec<regex::Regex> {
+    LINKS
+        .lock()
+        .map(|l| l.iter().map(|(re, _)| re.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// `$0`…`$9` in `template` replaced by the match's groups.
+pub fn expand_groups(template: &str, groups: &[Option<String>]) -> String {
+    let mut out = String::new();
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '$' {
+            if let Some(d) = chars.peek().and_then(|d| d.to_digit(10)) {
+                chars.next();
+                if let Some(Some(g)) = groups.get(d as usize) {
+                    out.push_str(g);
+                }
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What rule `index`'s match (with `groups`) opens; relative files are under `cwd`.
+pub fn link_target(rule: &LinkRule, groups: &[Option<String>], cwd: Option<&Path>) -> Option<LinkTarget> {
+    let group = |i: usize| groups.get(i).cloned().flatten();
+    match rule.open.as_str() {
+        "url" => {
+            let url = expand_groups(rule.target.as_deref()?, groups);
+            (url.starts_with("https://") || url.starts_with("http://")).then_some(LinkTarget::Url(url))
+        }
+        "action" => {
+            let named: serde_json::Map<String, serde_json::Value> = groups
+                .iter()
+                .enumerate()
+                .map(|(i, g)| (i.to_string(), g.clone().map(serde_json::Value::String).unwrap_or_default()))
+                .collect();
+            Some(LinkTarget::Action {
+                name: rule.target.clone()?,
+                args: serde_json::json!({ "match": group(0), "groups": named }),
+            })
+        }
+        _ => {
+            // `$1` is the file (the whole match without groups), `$2` the line, `$3` the column.
+            let file = group(1).or_else(|| group(0))?;
+            let file = if let Some(rest) = file.strip_prefix("~/") {
+                dirs::home_dir()?.join(rest)
+            } else {
+                PathBuf::from(&file)
+            };
+            let path = if file.is_absolute() {
+                file
+            } else {
+                cwd?.join(file)
+            };
+            Some(LinkTarget::File {
+                path,
+                line: group(2).and_then(|l| l.parse().ok()),
+                column: group(3).and_then(|c| c.parse().ok()),
+            })
+        }
+    }
+}
+
+/// The target behind rule `index` of the current load.
+pub fn current_link_target(index: usize, groups: &[Option<String>], cwd: Option<&Path>) -> Option<LinkTarget> {
+    let rule = LINKS.lock().ok()?.get(index)?.1.clone();
+    link_target(&rule, groups, cwd)
+}
+
+/// The segments to show in the pane header of a session with `meta`: the
+/// left-aligned ones first, then the rest, each in declaration order. A
+/// segment a script set without declaring it comes last.
+pub fn segments_for(meta: &BTreeMap<String, String>) -> Vec<String> {
+    let declared: Vec<SegmentDef> = SEGMENTS.lock().map(|s| s.clone()).unwrap_or_default();
+    let clean = |t: &str| -> String {
+        let t: String = t.chars().filter(|c| !c.is_control()).collect();
+        let mut short: String = t.trim().chars().take(40).collect();
+        if t.trim().chars().count() > 40 {
+            short.push('…');
+        }
+        short
+    };
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for d in &declared {
+        let Some(text) = meta.get(&format!("segment.{}", d.name)).map(|t| clean(t)).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        let shown = match &d.label {
+            Some(l) => format!("{l} {text}"),
+            None => text,
+        };
+        if d.align == "left" {
+            left.push(shown);
+        } else {
+            right.push(shown);
+        }
+    }
+    for (k, v) in meta {
+        let Some(name) = k.strip_prefix("segment.") else { continue };
+        if name.contains('.') || declared.iter().any(|d| d.name == name) {
+            continue;
+        }
+        let v = clean(v);
+        if !v.is_empty() {
+            right.push(v);
+        }
+    }
+    left.extend(right);
+    left
+}
+
+static SEGMENTS: Mutex<Vec<SegmentDef>> = Mutex::new(Vec::new());
+
+pub fn set_segments(defs: &[SegmentDef]) {
+    if let Ok(mut s) = SEGMENTS.lock() {
+        *s = defs.to_vec();
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

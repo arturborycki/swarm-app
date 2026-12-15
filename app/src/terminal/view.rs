@@ -19586,7 +19586,8 @@ impl TerminalView {
                 ctx.open_url(&uri);
             }
             GridHighlightedLink::Hyperlink { link, uri } if link.contains(position) => {
-                self.open_hyperlink_uri(uri, ctx);
+                let uri = uri.clone();
+                self.open_hyperlink_uri(&uri, ctx);
             }
             _ => (),
         }
@@ -19599,7 +19600,10 @@ impl TerminalView {
 
     /// Open an OSC 8 hyperlink URI. The URI comes from untrusted terminal
     /// output, so it is only opened if it parses as a URL.
-    fn open_hyperlink_uri(&self, uri: &str, ctx: &mut ViewContext<Self>) {
+    fn open_hyperlink_uri(&mut self, uri: &str, ctx: &mut ViewContext<Self>) {
+        if self.open_swarm_link(uri, ctx) {
+            return;
+        }
         if url::Url::parse(uri).is_err() {
             return;
         }
@@ -28957,7 +28961,8 @@ impl TypedActionView for TerminalView {
                 }
             }
             HyperlinkClick(hyperlink) => {
-                self.open_hyperlink_uri(&hyperlink.url, ctx);
+                let url = hyperlink.url.clone();
+                self.open_hyperlink_uri(&url, ctx);
             }
             AttemptLoginGatedFeature => {
                 AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {

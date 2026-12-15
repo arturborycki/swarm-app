@@ -27977,6 +27977,10 @@ impl TypedActionView for Workspace {
             #[cfg(not(unix))]
             SwarmRunLuaAction(_) => {}
             #[cfg(unix)]
+            SwarmRunLuaLink { name, args } => self.swarm_run_lua_link(name.clone(), args, ctx),
+            #[cfg(not(unix))]
+            SwarmRunLuaLink { .. } => {}
+            #[cfg(unix)]
             SwarmReloadLuaConfig => self.swarm_reload_lua_config(true, ctx),
             #[cfg(not(unix))]
             SwarmReloadLuaConfig => {}

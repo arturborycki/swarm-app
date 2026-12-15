@@ -2031,6 +2031,25 @@ impl TerminalModel {
         }
     }
 
+    /// swarm-term: a `swarm.link` rule's match at `point`: the rule's index,
+    /// the matched span and the match's groups.
+    pub fn pattern_link_at_point(
+        &self,
+        point: &WithinModel<Point>,
+        patterns: &[regex::Regex],
+    ) -> Option<(usize, WithinModel<Link>, Vec<Option<String>>)> {
+        match point {
+            WithinModel::AltScreen(inner_point) => {
+                let (i, link, groups) = self.alt_screen.pattern_link_at_point(inner_point, patterns)?;
+                Some((i, WithinModel::AltScreen(link), groups))
+            }
+            WithinModel::BlockList(inner_point) => {
+                let (i, link, groups) = self.block_list.pattern_link_at_point(inner_point, patterns)?;
+                Some((i, WithinModel::BlockList(link), groups))
+            }
+        }
+    }
+
     /// OSC 8 hyperlink span at `point`, paired with its URI. Routes to alt
     /// screen or block list depending on which surface the point lives on.
     pub fn hyperlink_at_point(

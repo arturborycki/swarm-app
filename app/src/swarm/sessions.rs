@@ -119,6 +119,8 @@ pub struct SessionStatus {
     pub marked_unread: bool,
     /// Text a script put on it (`swarm.badge`), shown after its name.
     pub badge: Option<String>,
+    /// Status segments scripts set (`swarm.segment`), for the pane header.
+    pub segments: Vec<String>,
 }
 
 /// The client name swarmctl's output triggers watch sessions with: not a person
@@ -699,6 +701,7 @@ impl SwarmSessions {
             muted: is_muted(session),
             marked_unread: daemon::is_marked_unread(&session.id),
             badge: badge_of(session),
+            segments: crate::swarm::lua_config::segments_for(&session.ui),
         })
     }
 
@@ -886,6 +889,7 @@ mod tests {
             muted: false,
             marked_unread: false,
             badge: None,
+            segments: Vec::new(),
         }
     }
 

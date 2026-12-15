@@ -145,3 +145,46 @@ fn the_app_knows_every_name_swarmctl_allows() {
         assert!(app_request(name, &args).is_ok(), "{name}: {:?}", app_request(name, &args));
     }
 }
+
+#[test]
+fn link_rules_open_urls_files_and_actions() {
+    let groups = |g: &[&str]| -> Vec<Option<String>> { g.iter().map(|s| Some(s.to_string())).collect() };
+    let url = LinkRule { pattern: String::new(), open: "url".into(), target: Some("https://x.test/issues/$1?q=$9".into()) };
+    assert_eq!(
+        link_target(&url, &groups(&["#12", "12"]), None),
+        Some(LinkTarget::Url("https://x.test/issues/12?q=".into()))
+    );
+    let bad = LinkRule { target: Some("$1".into()), ..url.clone() };
+    assert_eq!(link_target(&bad, &groups(&["x", "javascript:alert(1)"]), None), None);
+    let file = LinkRule { pattern: String::new(), open: "file".into(), target: None };
+    assert_eq!(
+        link_target(&file, &groups(&["src/a.rs:3:7", "src/a.rs", "3", "7"]), Some(Path::new("/r"))),
+        Some(LinkTarget::File { path: "/r/src/a.rs".into(), line: Some(3), column: Some(7) })
+    );
+    assert_eq!(link_target(&file, &groups(&["a.rs"]), None), None, "relative, with no folder");
+    let action = LinkRule { pattern: String::new(), open: "action".into(), target: Some("show".into()) };
+    assert_eq!(
+        link_target(&action, &groups(&["JIRA-1", "1"]), None),
+        Some(LinkTarget::Action { name: "show".into(), args: json!({ "match": "JIRA-1", "groups": { "0": "JIRA-1", "1": "1" } }) })
+    );
+}
+
+#[test]
+fn segments_show_left_ones_first_with_their_labels() {
+    set_segments(&[
+        SegmentDef { name: "ci".into(), label: None, align: "right".into() },
+        SegmentDef { name: "git".into(), label: Some("on".into()), align: "left".into() },
+    ]);
+    let meta: BTreeMap<String, String> = [
+        ("segment.ci", "passing"),
+        ("segment.git", "main"),
+        ("segment.extra", "x\u{7}y"),
+        ("segment.empty", ""),
+        ("badge", "b"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(segments_for(&meta), vec!["on main", "passing", "xy"]);
+    set_segments(&[]);
+}
