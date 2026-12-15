@@ -117,6 +117,25 @@ pub struct SessionStatus {
     pub muted: bool,
     /// The user marked it unread: it shows as having news until opened.
     pub marked_unread: bool,
+    /// Text a script put on it (`swarm.badge`), shown after its name.
+    pub badge: Option<String>,
+}
+
+/// The client name swarmctl's output triggers watch sessions with: not a person
+/// attached elsewhere.
+pub const WATCH_CLIENT: &str = "swarm-watch";
+
+/// The session's badge (`swarm.badge` sets the `badge` metadata), shortened for a tab.
+pub fn badge_of(session: &DaemonSession) -> Option<String> {
+    let b = session.ui.get("badge")?.trim();
+    if b.is_empty() {
+        return None;
+    }
+    let mut out: String = b.chars().filter(|c| !c.is_control()).take(24).collect();
+    if b.chars().count() > 24 {
+        out.push('…');
+    }
+    Some(out)
 }
 
 impl SessionStatus {
@@ -651,7 +670,7 @@ impl SwarmSessions {
         };
         // This app is one client of the session; any other is someone else.
         let me = daemon::client_name();
-        let mut others: Vec<String> = session.clients.iter().map(|c| c.name.clone()).collect();
+        let mut others: Vec<String> = session.clients.iter().filter(|c| c.name != WATCH_CLIENT).map(|c| c.name.clone()).collect();
         if let Some(i) = others.iter().position(|n| *n == me) {
             others.remove(i);
         }
@@ -679,6 +698,7 @@ impl SwarmSessions {
             program: headline.map(record_text),
             muted: is_muted(session),
             marked_unread: daemon::is_marked_unread(&session.id),
+            badge: badge_of(session),
         })
     }
 
@@ -865,6 +885,7 @@ mod tests {
             program: None,
             muted: false,
             marked_unread: false,
+            badge: None,
         }
     }
 

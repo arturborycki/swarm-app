@@ -954,7 +954,7 @@ impl SettingsWidget for SessionsWidget {
                             _ => "exited".into(),
                         },
                     };
-                    let attached = match s.clients.len() {
+                    let attached = match s.clients.iter().filter(|c| c.name != crate::swarm::sessions::WATCH_CLIENT).count() {
                         0 => "detached".to_string(),
                         1 => "open".to_string(),
                         n => format!("open in {n} places"),
