@@ -12,7 +12,11 @@ use warpui::{SingletonEntity, ViewContext};
 
 use super::Workspace;
 use super::swarm_tools::swarmctl_command;
-use crate::swarm::lua_config::{self, Config, Loaded, Target};
+use crate::swarm::lua_config::{self, AppRequest, Config, Loaded, Target};
+use crate::swarm::sessions::SwarmSessions;
+use warp_terminal::local_tty::daemon::DaemonSession;
+
+type Host = Option<String>;
 use crate::terminal::view::TerminalAction;
 use crate::workspace::WorkspaceAction;
 
@@ -181,7 +185,12 @@ impl Workspace {
                         ));
                         None
                     }
-                    Ok(Target::Custom(name)) if !config.actions.contains_key(&name) => None,
+                    Ok(Target::Custom { name, .. }) if !config.actions.contains_key(&name) => None,
+                    Ok(Target::Custom { name, args, .. }) => Some(Target::Custom {
+                        name,
+                        args,
+                        key: Some(b.key.clone()),
+                    }),
                     Ok(t) => Some(t),
                     Err(e) => {
                         problems.push(format!("{}: {}: {e}", b.source, b.key));
@@ -361,6 +370,7 @@ impl Workspace {
             });
         }
         ctx.notify();
+        self.swarm_report_keymap(bound, problems.len());
 
         if !problems.is_empty() {
             let shown: Vec<&String> = problems.iter().take(8).collect();
@@ -404,17 +414,26 @@ impl Workspace {
         };
         let window = ctx.window_id();
         let focused = ctx.focused_view_id(window).unwrap_or_else(|| ctx.view_id());
-        let mut leaves_once = true;
+        let leaves_once = !matches!(target, Target::ModeEnter { .. });
+        self.swarm_run_target(target, focused, "key", ctx);
+        if leaves_once {
+            if let Some(mode) = mode {
+                lua_config::after_key_in(&mode);
+            }
+        }
+        ctx.notify();
+    }
+
+    /// Does what a key (or a script's request) names, on view `focused`.
+    fn swarm_run_target(&mut self, target: Target, focused: warpui::EntityId, origin: &str, ctx: &mut ViewContext<Self>) {
+        let window = ctx.window_id();
         match target {
             Target::App(name) => {
                 if let Some(action) = ctx.get_binding_by_name(&name).map(|b| Arc::clone(b.action)) {
                     ctx.dispatch_shared_action_deferred(window, focused, action);
                 }
             }
-            Target::ModeEnter { name, once } => {
-                lua_config::enter_mode(&name, once);
-                leaves_once = false;
-            }
+            Target::ModeEnter { name, once } => lua_config::enter_mode(&name, once),
             Target::ModeExit => lua_config::exit_mode(false),
             Target::ModeExitAll => lua_config::exit_mode(true),
             Target::SendBytes(bytes) => {
@@ -424,19 +443,28 @@ impl Workspace {
                     Arc::new(TerminalAction::SwarmSendBytes(bytes)),
                 );
             }
-            Target::Custom(name) => self.swarm_run_lua_action(name, ctx),
+            Target::Custom { name, args, key } => self.swarm_run_lua_action_with(name, args, origin, key, ctx),
             Target::Nothing => {}
         }
-        if leaves_once {
-            if let Some(mode) = mode {
-                lua_config::after_key_in(&mode);
-            }
-        }
-        ctx.notify();
     }
 
-    /// Runs a custom action with `swarmctl do`, on the focused session.
+    /// Runs a custom action from the command palette.
     pub(super) fn swarm_run_lua_action(&mut self, name: String, ctx: &mut ViewContext<Self>) {
+        self.swarm_run_lua_action_with(name, serde_json::json!({}), "palette", None, ctx);
+    }
+
+    /// Runs a custom action with `swarmctl do`, on the focused session, with
+    /// `args` (a binding's). The action learns who ran it (`ctx.origin`, and
+    /// `ctx.keybinding` for a key) and what it asks of the app comes back to
+    /// this app instance.
+    fn swarm_run_lua_action_with(
+        &mut self,
+        name: String,
+        args: serde_json::Value,
+        origin: &str,
+        key: Option<String>,
+        ctx: &mut ViewContext<Self>,
+    ) {
         // The palette keeps an action that a later edit of init.lua took out.
         if !lua_config::has_action(&name) {
             self.swarm_alert(
@@ -459,10 +487,17 @@ impl Workspace {
             );
             return;
         };
-        command.args(["do", &name]);
+        command.args(["do", &name, "--origin", origin]);
+        if args.as_object().is_some_and(|o| !o.is_empty()) {
+            command.arg("--args").arg(args.to_string());
+        }
+        if let Some(key) = &key {
+            command.arg("--key").arg(key);
+        }
         if let Some((_, session)) = &focused {
             command.args(["-s", &session.id]);
         }
+        command.env("SWARM_APP_ID", daemon::app_id());
         let Some(daemons) = daemon::daemons() else {
             return;
         };
@@ -483,6 +518,178 @@ impl Workspace {
                 me.swarm_alert(format!("{name} failed"), format!("{e:#}"), ctx);
             }
         });
+    }
+
+    /// A script asked the app to do something (`swarm.app.perform`, `swarm.split`).
+    /// The window that shows the session does it; when no window shows it, the
+    /// front window does.
+    pub(super) fn swarm_app_action(&mut self, host: Host, msg: daemon::AppMsg, ctx: &mut ViewContext<Self>) {
+        self.swarm_app_action_try(host, msg, 0, ctx);
+    }
+
+    fn swarm_app_action_try(&mut self, host: Host, msg: daemon::AppMsg, tries: u32, ctx: &mut ViewContext<Self>) {
+        let args: serde_json::Value = serde_json::from_str(&msg.args).unwrap_or_else(|_| serde_json::json!({}));
+        let front = self.swarm_is_front_window(ctx);
+        let request = match lua_config::app_request(&msg.name, &args) {
+            Ok(r) => r,
+            Err(e) => {
+                if front {
+                    log::warn!("swarm: a script asked the app for {}: {e}", msg.name);
+                }
+                return;
+            }
+        };
+        let find = |id: &String, ctx: &warpui::AppContext| {
+            SwarmSessions::as_ref(ctx).sessions_on(host.as_deref()).iter().find(|s| &s.id == id).cloned()
+        };
+        let session = msg.session.as_ref().and_then(|id| find(id, ctx));
+        // A session a script just started can reach the app before the app's
+        // list of sessions does: look again shortly.
+        if msg.session.is_some() && session.is_none() {
+            if tries < 25 {
+                let _ = ctx.spawn(
+                    async move { warpui::r#async::Timer::after(Duration::from_millis(200)).await },
+                    move |me, _, ctx| me.swarm_app_action_try(host, msg, tries + 1, ctx),
+                );
+            }
+            return;
+        }
+        let shown = session.as_ref().and_then(|s| self.swarm_session_pane(s, ctx));
+        let beside_session = match &request {
+            AppRequest::OpenPane { beside: Some(id), .. } => find(id, ctx),
+            _ => None,
+        };
+        let beside = beside_session.as_ref().and_then(|s| self.swarm_session_pane(s, ctx));
+        // Shown somewhere else (another window, or another copy of the app): that one acts.
+        let elsewhere = |s: &Option<DaemonSession>| s.as_ref().is_some_and(|s| !s.clients.is_empty());
+        let acts = shown.is_some()
+            || beside.is_some()
+            || (front && !elsewhere(&session) && !elsewhere(&beside_session));
+        if !acts {
+            return;
+        }
+        match request {
+            AppRequest::OpenPane { direction, focus, .. } => {
+                let Some(session) = session else { return };
+                if let Some((index, view)) = shown {
+                    if focus {
+                        self.activate_tab(index, ctx);
+                        ctx.focus(&view);
+                    }
+                    return;
+                }
+                let (tab, base) = match &beside {
+                    Some((index, view)) => {
+                        let base = self.tabs[*index].pane_group.as_ref(ctx).find_pane_id_for_terminal_view(view.id(), ctx);
+                        (*index, base)
+                    }
+                    None => {
+                        let index = self.active_tab_index;
+                        (index, Some(self.tabs[index].pane_group.as_ref(ctx).focused_pane_id(ctx)))
+                    }
+                };
+                let before = self.swarm_focus_point(ctx);
+                let target_group = self.tabs[tab].pane_group.id();
+                self.add_swarm_tab(&crate::swarm::ReattachTab::for_session(host.as_deref(), &session), ctx);
+                let source = self.active_tab_index;
+                let Some(target) = self.tabs.iter().position(|t| t.pane_group.id() == target_group) else { return };
+                self.activate_tab_internal(target, ctx);
+                let direction = match direction {
+                    "left" => crate::pane_group::Direction::Left,
+                    "up" => crate::pane_group::Direction::Up,
+                    "down" => crate::pane_group::Direction::Down,
+                    _ => crate::pane_group::Direction::Right,
+                };
+                self.swarm_split_with_tab(source, direction, base, ctx);
+                if !focus {
+                    self.swarm_restore_focus(before, ctx);
+                }
+            }
+            AppRequest::OpenTab { focus } => {
+                let Some(session) = session else { return };
+                if let Some((index, view)) = shown {
+                    if focus {
+                        self.activate_tab(index, ctx);
+                        ctx.focus(&view);
+                    }
+                    return;
+                }
+                let before = self.swarm_focus_point(ctx);
+                self.add_swarm_tab(&crate::swarm::ReattachTab::for_session(host.as_deref(), &session), ctx);
+                if !focus {
+                    self.swarm_restore_focus(before, ctx);
+                }
+            }
+            AppRequest::Focus => match (shown, session) {
+                (Some((index, view)), _) => {
+                    self.activate_tab(index, ctx);
+                    ctx.focus(&view);
+                }
+                (None, Some(session)) => {
+                    self.add_swarm_tab(&crate::swarm::ReattachTab::for_session(host.as_deref(), &session), ctx);
+                }
+                (None, None) => {}
+            },
+            AppRequest::Run(target) => {
+                // On the session's pane, or the focused one when the script named none.
+                let view_id = match &shown {
+                    Some((index, view)) => {
+                        self.activate_tab(*index, ctx);
+                        ctx.focus(view);
+                        view.id()
+                    }
+                    None if msg.session.is_some() => return,
+                    None => ctx.focused_view_id(ctx.window_id()).unwrap_or_else(|| ctx.view_id()),
+                };
+                self.swarm_run_target(target, view_id, "app", ctx);
+            }
+        }
+        ctx.notify();
+    }
+
+    fn swarm_is_front_window(&self, ctx: &ViewContext<Self>) -> bool {
+        let front = ctx.windows().active_window().or_else(|| ctx.windows().frontmost_window_id());
+        front.is_none_or(|w| w == ctx.window_id())
+    }
+
+    /// The tab and terminal showing daemon session `session` in this window.
+    fn swarm_session_pane(
+        &self,
+        session: &DaemonSession,
+        ctx: &warpui::AppContext,
+    ) -> Option<(usize, warpui::ViewHandle<crate::terminal::TerminalView>)> {
+        let warp_id = session.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok())?;
+        self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let view = tab
+                .pane_group
+                .as_ref(ctx)
+                .terminal_views(ctx)
+                .into_iter()
+                .find(|v| v.as_ref(ctx).active_block_session_id().map(|id| id.as_u64()) == Some(warp_id))?;
+            Some((index, view))
+        })
+    }
+
+    /// The focused tab (by its pane group) and pane, to come back to.
+    fn swarm_focus_point(&self, ctx: &warpui::AppContext) -> (warpui::EntityId, crate::pane_group::PaneId) {
+        let group = &self.tabs[self.active_tab_index].pane_group;
+        (group.id(), group.as_ref(ctx).focused_pane_id(ctx))
+    }
+
+    fn swarm_restore_focus(&mut self, (group, pane): (warpui::EntityId, crate::pane_group::PaneId), ctx: &mut ViewContext<Self>) {
+        let Some(index) = self.tabs.iter().position(|t| t.pane_group.id() == group) else { return };
+        self.activate_tab_internal(index, ctx);
+        self.tabs[index].pane_group.clone().update(ctx, |g, ctx| g.focus_pane_by_id(pane, ctx));
+    }
+
+    /// Tells scripts what init.lua now binds (the `keymap` event).
+    fn swarm_report_keymap(&self, bindings: usize, problems: usize) {
+        daemon::send_app_event(
+            None,
+            "keymap",
+            None,
+            serde_json::json!({ "bindings": bindings, "problems": problems }),
+        );
     }
 }
 

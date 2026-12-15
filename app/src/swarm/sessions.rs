@@ -34,6 +34,8 @@ pub struct SwarmSessions {
     /// When each session last made a notification, by (host, session id):
     /// a busy agent session would otherwise notify about every step.
     last_notified: BTreeMap<(Host, String), u64>,
+    /// Actions scripts ask of the app, from each host's daemon.
+    app_tx: async_channel::Sender<(Host, daemon::AppMsg)>,
 }
 
 /// A session notifies at most once in this long, except when it needs the
@@ -208,6 +210,10 @@ pub enum SwarmSessionsEvent {
     /// `swarmctl up` started these sessions (a layout): the front window
     /// opens them as tabs, in layout order.
     OpenLayout { host: Host, sessions: Vec<DaemonSession> },
+    /// A script asked the app to do something (`swarm.app.perform`,
+    /// `swarm.split`): the window showing the session does it, or the front
+    /// window when no window shows it.
+    AppAction { host: Host, msg: daemon::AppMsg },
 }
 
 impl SwarmSessions {
@@ -235,6 +241,13 @@ impl SwarmSessions {
         // What programs report about themselves.
         let (status_tx, status_rx) = async_channel::unbounded();
         let _ = ctx.spawn_stream_local(status_rx, Self::on_statuses, |_, _| {});
+        // What scripts ask the app to do.
+        let (app_tx, app_rx) = async_channel::unbounded::<(Host, daemon::AppMsg)>();
+        let _ = ctx.spawn_stream_local(
+            app_rx,
+            |_, (host, msg), ctx| ctx.emit(SwarmSessionsEvent::AppAction { host, msg }),
+            |_, _| {},
+        );
         let me = SwarmSessions {
             by_host: BTreeMap::new(),
             loaded: BTreeSet::new(),
@@ -247,6 +260,7 @@ impl SwarmSessions {
             status_tx,
             layouts_seen: BTreeSet::new(),
             last_notified: BTreeMap::new(),
+            app_tx,
         };
         if super::use_daemon_sessions() {
             me.start_watching(None);
@@ -271,7 +285,10 @@ impl SwarmSessions {
         daemon::watch_sessions(host.clone(), move |sessions| tx.try_send((key.clone(), sessions)).is_ok());
         let status_tx = self.status_tx.clone();
         let key = host.clone();
-        daemon::watch_status(host, move |statuses| status_tx.try_send((key.clone(), statuses)).is_ok());
+        daemon::watch_status(host.clone(), move |statuses| status_tx.try_send((key.clone(), statuses)).is_ok());
+        let app_tx = self.app_tx.clone();
+        let key = host.clone();
+        daemon::watch_app_actions(host, move |msg| app_tx.try_send((key.clone(), msg)).is_ok());
     }
 
     fn on_statuses(&mut self, (host, statuses): (Host, Vec<(String, daemon::ProgramStatus)>), ctx: &mut ModelContext<Self>) {

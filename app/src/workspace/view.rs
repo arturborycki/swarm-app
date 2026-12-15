@@ -2800,6 +2800,10 @@ impl Workspace {
             if let crate::swarm::sessions::SwarmSessionsEvent::Attention { title, body } = event {
                 me.notify_swarm_attention(title.clone(), body.clone(), None, ctx);
             }
+            if let crate::swarm::sessions::SwarmSessionsEvent::AppAction { host, msg } = event {
+                me.swarm_app_action(host.clone(), msg.clone(), ctx);
+                return;
+            }
             if let crate::swarm::sessions::SwarmSessionsEvent::OpenLayout { host, sessions } = event {
                 let front = ctx.windows().active_window().or_else(|| ctx.windows().frontmost_window_id());
                 if front.is_none_or(|w| w == ctx.window_id()) {

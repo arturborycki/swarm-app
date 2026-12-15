@@ -27487,6 +27487,27 @@ impl TerminalView {
         }
     }
 
+    /// swarm-term: tells scripts (`swarm.on("focus")`) that this view's daemon
+    /// session now has the focus, once per change.
+    #[cfg(unix)]
+    fn swarm_report_focus(&self, ctx: &AppContext) {
+        static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let Some(id) = self.active_block_session_id().map(|id| id.as_u64()) else { return };
+        let Some((host, session)) = crate::swarm::sessions::SwarmSessions::as_ref(ctx).session_for(id) else { return };
+        {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.as_deref() == Some(session.id.as_str()) {
+                return;
+            }
+            *last = Some(session.id.clone());
+        }
+        let fields = serde_json::json!({
+            "title": session.display_name(),
+            "session_name": session.name,
+        });
+        warp_terminal::local_tty::daemon::send_app_event(host, "focus", Some(session.id.clone()), fields);
+    }
+
     /// swarm-term: the host this view's daemon session runs on, if it isn't this Mac.
     #[cfg(unix)]
     fn swarm_remote_host(&self, ctx: &AppContext) -> Option<String> {
@@ -30106,6 +30127,8 @@ impl View for TerminalView {
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
         if focus_ctx.is_self_focused() {
             self.maybe_report_focus_in(ctx);
+            #[cfg(unix)]
+            self.swarm_report_focus(ctx);
             ctx.dispatch_typed_action(&PaneGroupAction::HandleFocusChange);
 
             // Forward focus to the active SSH remote-server choice block so

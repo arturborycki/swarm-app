@@ -444,6 +444,88 @@ async fn watch_status_once(
     }
 }
 
+pub use swarm_client::swarm_proto::{AppMsg, AppMsgKind};
+
+/// This app process's id on the daemons' app bus: scripts the app runs get it
+/// as `SWARM_APP_ID`, so what they ask of the app comes back to this one.
+pub fn app_id() -> &'static str {
+    static ID: LazyLock<String> = LazyLock::new(|| format!("swarm-app-{}", std::process::id()));
+    &ID
+}
+
+/// Calls `on_action` with each action scripts ask of this app (`swarm.app.perform`,
+/// `swarm.split`) through `host`'s daemon, reconnecting as needed. Actions meant
+/// for another app instance are left out. Stops once `on_action` returns `false`.
+pub fn watch_app_actions(host: Option<String>, on_action: impl Fn(AppMsg) -> bool + Send + Sync + 'static) {
+    let Some(daemons) = daemons() else { return };
+    daemons.rt.spawn(async move {
+        loop {
+            let wait = match watch_app_once(daemons, host.as_deref(), &on_action).await {
+                Ok(Some(false)) => return,
+                Ok(Some(true)) => Duration::from_secs(2),
+                Ok(None) => Duration::from_secs(5),
+                Err(e) => {
+                    log::debug!("swarm: app actions ({host:?}): {e:#}");
+                    Duration::from_secs(2)
+                }
+            };
+            tokio::time::sleep(wait).await;
+        }
+    });
+}
+
+/// One connection's worth. `Ok(None)`: the daemon is an older build, without the app bus.
+async fn watch_app_once(daemons: &Daemons, host: Option<&str>, on_action: &impl Fn(AppMsg) -> bool) -> Result<Option<bool>> {
+    let client = daemons.client(host).await?;
+    if is_older(&client.daemon().version, VERSION) {
+        return Ok(None);
+    }
+    let mut actions = client.subscribe_app(true, false).await?;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), actions.recv()).await {
+            Ok(Ok(msg)) => {
+                if msg.kind != AppMsgKind::Action || msg.app.as_deref().is_some_and(|a| a != app_id()) {
+                    continue;
+                }
+                if !on_action(msg) {
+                    return Ok(Some(false));
+                }
+            }
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(n))) => {
+                log::warn!("swarm: dropped {n} app actions from scripts");
+            }
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => return Ok(Some(true)),
+            // A dead connection only shows when it's used.
+            Err(_) => client.ping().await?,
+        }
+    }
+}
+
+/// Tells scripts listening on `host`'s daemon that `name` happened in the app
+/// (`focus`, `keymap`), about `session` if any, in the background.
+pub fn send_app_event(host: Option<String>, name: &str, session: Option<String>, fields: serde_json::Value) {
+    let Some(daemons) = daemons() else { return };
+    let msg = AppMsg {
+        kind: AppMsgKind::Event,
+        name: name.to_string(),
+        session,
+        app: Some(app_id().to_string()),
+        args: fields.to_string(),
+    };
+    daemons.rt.spawn(async move {
+        let result = async {
+            let client = daemons.client(host.as_deref()).await?;
+            if is_older(&client.daemon().version, VERSION) {
+                return Ok(0);
+            }
+            client.send_app(msg).await
+        };
+        if let Err(e) = result.await {
+            log::debug!("swarm: app event for {host:?}: {e:#}");
+        }
+    });
+}
+
 /// The user has seen daemon session `id` on `host`: its `done` and `error`
 /// reports and last notification are dropped, in the background.
 pub fn clear_status(host: Option<String>, id: String) {

@@ -59,8 +59,18 @@ fn short_names_map_to_the_apps_actions() {
     );
     assert_eq!(
         app_action("scratch", &json!(null)),
-        Ok(Target::Custom("scratch".into()))
+        Ok(Target::Custom { name: "scratch".into(), args: json!({}), key: None })
     );
+    // A binding's arguments go with the action.
+    assert_eq!(
+        app_action("open_project", &json!({"name": "web"})),
+        Ok(Target::Custom { name: "open_project".into(), args: json!({"name": "web"}), key: None })
+    );
+    assert_eq!(
+        app_action("pane.zoom", &json!(null)),
+        Ok(Target::App("pane_group:toggle_maximize_pane".into()))
+    );
+    assert!(app_action("pane.open", &json!(null)).is_err());
     assert!(app_action("pane.bogus", &json!(null)).is_err());
     assert!(app_action("pane.split", &json!({"direction": "sideways"})).is_err());
 }
@@ -94,4 +104,44 @@ fn modes_stack_and_once_leaves() {
     );
     exit_mode(true);
     assert!(MODES.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_scripts_ask_of_the_app() {
+    assert_eq!(
+        app_request("pane.open", &json!({"direction": "down", "focus": false, "beside": "s1"})),
+        Ok(AppRequest::OpenPane { direction: "down", focus: false, beside: Some("s1".into()) })
+    );
+    assert_eq!(app_request("tab.open", &json!({})), Ok(AppRequest::OpenTab { focus: true }));
+    assert_eq!(app_request("pane.focus", &json!({})), Ok(AppRequest::Focus));
+    assert_eq!(
+        app_request("pane.focus", &json!({"direction": "left"})),
+        Ok(AppRequest::Run(Target::App("pane_group:navigate_left".into())))
+    );
+    assert_eq!(
+        app_request("config.reload", &json!({})),
+        Ok(AppRequest::Run(Target::App("swarm:reload_config".into())))
+    );
+    assert!(app_request("scratch", &json!({})).is_err());
+    assert!(app_request("pane.open", &json!({"direction": "sideways"})).is_err());
+}
+
+/// Every short name swarmctl accepts for the app is one the app knows (the
+/// list in swarm-term's crates/swarmctl/src/lua/config.rs, APP_ACTIONS).
+#[test]
+fn the_app_knows_every_name_swarmctl_allows() {
+    let names = [
+        "client.mode.enter", "client.mode.exit", "client.mode.exit_all", "client.tab.close",
+        "client.tab.goto", "client.tab.new", "client.tab.next", "client.tab.previous",
+        "client.window.new", "config.reload", "font.bigger", "font.reset", "font.smaller",
+        "host.connect", "pane.clear", "pane.close", "pane.find", "pane.focus", "pane.navigate",
+        "pane.next", "pane.open", "pane.prev", "pane.previous", "pane.rename", "pane.resize",
+        "pane.send_key", "pane.split", "pane.zoom", "session.new", "session.open", "session.switch",
+        "settings.open", "tab.close", "tab.goto", "tab.new", "tab.next", "tab.open", "tab.prev",
+        "tab.previous", "tab.rename", "window.close", "window.new",
+    ];
+    let args = json!({"name": "m", "key": "x", "index": 1});
+    for name in names {
+        assert!(app_request(name, &args).is_ok(), "{name}: {:?}", app_request(name, &args));
+    }
 }

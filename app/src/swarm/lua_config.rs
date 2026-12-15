@@ -114,8 +114,13 @@ pub enum Target {
     ModeExitAll,
     /// Bytes for the focused terminal (`pane.send_key`).
     SendBytes(Vec<u8>),
-    /// A custom action from init.lua, run by swarmctl.
-    Custom(String),
+    /// A custom action from init.lua, run by swarmctl with the binding's arguments.
+    Custom {
+        name: String,
+        args: serde_json::Value,
+        /// The key as init.lua wrote it, for the action's `ctx.keybinding`.
+        key: Option<String>,
+    },
     /// A key blocked in a mode, or an exclusive mode's other keys.
     Nothing,
 }
@@ -352,6 +357,11 @@ pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String
         "pane.previous" | "pane.prev" => app("pane_group:navigate_prev".into()),
         "pane.resize" => app(format!("pane_group:resize_{}", dir()?)),
         "pane.close" => app("pane_group:close_current_session".into()),
+        "pane.zoom" => app("pane_group:toggle_maximize_pane".into()),
+        "config.reload" => app("swarm:reload_config".into()),
+        "pane.open" | "tab.open" => Err(format!(
+            "{name} shows a session a script started (swarm.split, swarm.app.perform); a key can't name the session"
+        )),
         "pane.rename" => app("workspace:rename_active_pane".into()),
         "pane.find" => app("terminal:find".into()),
         "pane.clear" => app("terminal:clear_blocks".into()),
@@ -391,7 +401,52 @@ pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String
         "font.smaller" => app("workspace:decrease_font_size".into()),
         "font.reset" => app("workspace:reset_font_size".into()),
         other if other.contains('.') => Err(format!("the app has no action {other:?}")),
-        other => Ok(Target::Custom(other.to_string())),
+        other => Ok(Target::Custom {
+            name: other.to_string(),
+            args: if args.is_null() { serde_json::json!({}) } else { args.clone() },
+            key: None,
+        }),
+    }
+}
+
+/// What a script asked the app to do (an action on the daemon's app bus).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AppRequest {
+    /// Show the message's session in a pane split off `beside`'s (or the focused one).
+    OpenPane {
+        direction: &'static str,
+        focus: bool,
+        beside: Option<String>,
+    },
+    /// Show the message's session in a tab of its own.
+    OpenTab { focus: bool },
+    /// Bring the message's session's pane to the front.
+    Focus,
+    /// Anything a key could do, on the message's session's pane.
+    Run(Target),
+}
+
+pub fn app_request(name: &str, args: &serde_json::Value) -> Result<AppRequest, String> {
+    let focus = args.get("focus").and_then(|v| v.as_bool()).unwrap_or(true);
+    match name {
+        "pane.open" => {
+            let direction = match arg_str(args, "direction").unwrap_or("right") {
+                "left" => "left",
+                "right" => "right",
+                "up" => "up",
+                "down" => "down",
+                d => return Err(format!("pane.open: direction must be left, right, up or down, not {d:?}")),
+            };
+            Ok(AppRequest::OpenPane { direction, focus, beside: arg_str(args, "beside").map(str::to_string) })
+        }
+        "tab.open" => Ok(AppRequest::OpenTab { focus }),
+        "pane.focus" if args.get("direction").is_none() => Ok(AppRequest::Focus),
+        "session.open" | "session.switch" if args.get("direction").is_none() => Ok(AppRequest::Focus),
+        // Custom actions run through swarmctl, not the app.
+        _ => match app_action(name, args)? {
+            Target::Custom { name, .. } => Err(format!("the app has no action {name:?}")),
+            t => Ok(AppRequest::Run(t)),
+        },
     }
 }
 
