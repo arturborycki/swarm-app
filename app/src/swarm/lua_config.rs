@@ -13,8 +13,9 @@
 //!   for one of those ([`app_action`]); any other is a custom action, run with
 //!   `swarmctl do`.
 //!
-//! Bindings can't be taken out of the keymap, so each load has its own
-//! generation flag and the bindings of older loads stop matching.
+//! Each load replaces the last one's bindings (they share a keymap group),
+//! and has its own generation flag, so an index from an older load is never
+//! matched against this load's targets.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -128,6 +129,8 @@ pub struct Loaded {
     pub exclusive: Vec<String>,
     /// By binding index (the number in `WorkspaceAction::SwarmLuaKey`).
     pub targets: Vec<(Target, Option<String>)>,
+    /// The custom actions defined, hidden ones included.
+    pub actions: Vec<String>,
     /// Editable bindings whose keys this load took away (restored on the next load).
     pub cleared: Vec<String>,
     pub path: PathBuf,
@@ -457,6 +460,15 @@ pub fn key_bytes(key: &str) -> Result<Vec<u8>, String> {
 }
 
 /// The binding (target and, for a mode's key, the mode) behind `WorkspaceAction::SwarmLuaKey(i)`.
+/// Whether the loaded configuration defines custom action `name`.
+pub fn has_action(name: &str) -> bool {
+    CURRENT
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(|l| l.actions.iter().any(|a| a == name)))
+        .unwrap_or(false)
+}
+
 pub fn target(index: usize) -> Option<(Target, Option<String>)> {
     CURRENT.lock().ok()?.as_ref()?.targets.get(index).cloned()
 }

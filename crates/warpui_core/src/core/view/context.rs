@@ -418,10 +418,6 @@ impl<'a, T: Entity> ViewContext<'a, T> {
         self.dispatch_typed_action_for_view(window_id, view_id, action);
     }
 
-    /// Defers dispatching a typed action until effects are flushed.
-    ///
-    /// This is useful to avoid re-entrant view updates (e.g. triggering UI updates
-    /// while a view in the responder chain is still mid-update).
     /// swarm-term: dispatches a shared action (a keymap binding's) to `view_id`'s responder
     /// chain once the current update ends.
     pub fn dispatch_shared_action_deferred(
@@ -433,6 +429,10 @@ impl<'a, T: Entity> ViewContext<'a, T> {
         self.app.pending_effects.push_back(Effect::SharedTypedAction { window_id, view_id, action });
     }
 
+    /// Defers dispatching a typed action until effects are flushed.
+    ///
+    /// This is useful to avoid re-entrant view updates (e.g. triggering UI updates
+    /// while a view in the responder chain is still mid-update).
     pub fn dispatch_typed_action_deferred<A: Action + 'static>(&mut self, action: A) {
         self.app.pending_effects.push_back(Effect::TypedAction {
             window_id: self.window_id,

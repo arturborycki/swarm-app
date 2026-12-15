@@ -19,6 +19,9 @@ use crate::workspace::WorkspaceAction;
 /// How often init.lua (and the files beside it) is checked for changes.
 const POLL: Duration = Duration::from_secs(2);
 
+/// The group of the keys init.lua binds, replaced as a whole on every load.
+const BINDING_GROUP: &str = "swarm_lua";
+
 /// A load is running: windows don't start a second one.
 static LOADING: AtomicBool = AtomicBool::new(false);
 
@@ -160,11 +163,10 @@ impl Workspace {
                 Some(mode_flag) => id!("Workspace") & id!(flag) & id!(*mode_flag),
                 None => id!("Workspace") & id!(flag) & !id!(lua_config::EXCLUSIVE_FLAG),
             };
-            bindings.push(FixedBinding::new(
-                keys,
-                WorkspaceAction::SwarmLuaKey(index),
-                when,
-            ));
+            bindings.push(
+                FixedBinding::new(keys, WorkspaceAction::SwarmLuaKey(index), when)
+                    .with_group(BINDING_GROUP),
+            );
         };
 
         // Matched last-registered first: keys outside modes, then what modes swallow, then
@@ -294,6 +296,8 @@ impl Workspace {
             ctx.set_custom_trigger(name.clone(), Trigger::Empty);
         }
 
+        // The last load's keys go: only this load's are matched (and kept in memory).
+        ctx.remove_priority_bindings_in_group(BINDING_GROUP);
         ctx.register_priority_bindings(bindings);
 
         // Custom actions in the command palette.
@@ -350,6 +354,7 @@ impl Workspace {
                 mode_flags,
                 exclusive,
                 targets,
+                actions: config.actions.keys().cloned().collect(),
                 cleared,
                 path: path.clone(),
                 modified,
@@ -432,6 +437,18 @@ impl Workspace {
 
     /// Runs a custom action with `swarmctl do`, on the focused session.
     pub(super) fn swarm_run_lua_action(&mut self, name: String, ctx: &mut ViewContext<Self>) {
+        // The palette keeps an action that a later edit of init.lua took out.
+        if !lua_config::has_action(&name) {
+            self.swarm_alert(
+                format!("No action {name}"),
+                format!(
+                    "{} no longer defines {name}.",
+                    lua_config::config_path().display()
+                ),
+                ctx,
+            );
+            return;
+        }
         let focused = self.swarm_focused_session(ctx);
         let host = focused.as_ref().and_then(|(h, _)| h.clone());
         let Some(mut command) = swarmctl_command(host.as_deref()) else {
@@ -503,6 +520,7 @@ fn empty_load(path: std::path::PathBuf, modified: Option<std::time::SystemTime>)
         mode_flags: HashMap::new(),
         exclusive: Vec::new(),
         targets: Vec::new(),
+        actions: Vec::new(),
         cleared: Vec::new(),
         path,
         modified,

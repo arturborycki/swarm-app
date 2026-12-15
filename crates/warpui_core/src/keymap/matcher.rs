@@ -109,6 +109,12 @@ impl Matcher {
         self.keymap.register_fixed_bindings(bindings.into_iter());
     }
 
+    /// swarm-term: takes away the fixed bindings registered in `group`.
+    pub fn remove_fixed_bindings_in_group(&mut self, group: &str) {
+        self.pending.clear();
+        self.keymap.remove_fixed_bindings_in_group(group);
+    }
+
     /// Register new actions with the key matcher
     ///
     /// Editable Bindings have a name identifier which can be used to override their key bindings

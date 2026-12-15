@@ -398,6 +398,14 @@ impl Keymap {
         }
     }
 
+    /// swarm-term: takes away the fixed bindings registered in `group` (bindings that are
+    /// replaced whenever a configuration file is loaded again).
+    fn remove_fixed_bindings_in_group(&mut self, group: &str) {
+        self.fixed_bindings.retain(|b| b.group != Some(group));
+        self.fixed_custom_action_bindings
+            .retain(|b| b.group != Some(group));
+    }
+
     /// Add editable bindings to the keymap
     ///
     /// Editable Bindings have a name identifier which can be used to override their key bindings

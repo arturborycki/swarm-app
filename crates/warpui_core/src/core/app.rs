@@ -1825,6 +1825,12 @@ impl AppContext {
         self.priority_matcher.register_fixed_bindings(bindings);
     }
 
+    /// swarm-term: takes away the priority bindings registered in `group`, so a configuration
+    /// that is loaded again replaces its bindings instead of adding to them.
+    pub fn remove_priority_bindings_in_group(&mut self, group: &str) {
+        self.priority_matcher.remove_fixed_bindings_in_group(group);
+    }
+
     /// Register new actions with the app
     ///
     /// Editable Bindings have a name identifier which can be used to override their key bindings
