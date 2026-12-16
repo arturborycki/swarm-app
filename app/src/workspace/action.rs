@@ -178,6 +178,8 @@ pub enum WorkspaceAction {
     SwarmTogglePanels,
     /// swarm-term: load init.lua again.
     SwarmReloadLuaConfig,
+    /// swarm-term: open init.lua in an editor, making it first if there is none.
+    SwarmOpenLuaConfig,
     /// swarm-term: copy the app's, daemons' and updater's state for a bug report.
     SwarmCopyDebugInfo,
     /// swarm-term: have Claude Code and Codex report their state, here and on connected hosts.
@@ -1262,6 +1264,7 @@ impl WorkspaceAction {
             | SwarmRunLuaLink { .. }
             | SwarmTogglePanels
             | SwarmReloadLuaConfig
+            | SwarmOpenLuaConfig
             | SwarmCopyDebugInfo
             | SwarmSetUpAgents
             | SwarmToggleMute

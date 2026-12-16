@@ -91,6 +91,7 @@ nix = { workspace = true, features = [
 signal-hook = "0.3.17"
 # swarm-term: sessions owned by the swarmd daemon (see local_tty/daemon.rs).
 swarm-client = { path = "../../../crates/swarm-client" }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
 signal-hook-mio = { version = "0.2.4", features = ["support-v1_0"] }
 

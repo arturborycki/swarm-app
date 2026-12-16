@@ -197,3 +197,17 @@ fn segments_show_left_ones_first_with_their_labels() {
     assert_eq!(segments_for(&meta), vec!["on main", "passing", "xy"]);
     set_segments(&[]);
 }
+
+#[test]
+fn a_new_configuration_is_made_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("swarm/init.lua");
+    create_if_missing(&path).unwrap();
+    // Only comments: it sets nothing until something is uncommented.
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.lines().all(|l| l.is_empty() || l.starts_with("--")));
+
+    std::fs::write(&path, "mine").unwrap();
+    create_if_missing(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+}

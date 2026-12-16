@@ -408,6 +408,18 @@ pub fn use_daemon_sessions() -> bool {
     false
 }
 
+/// The file extension for a pasted image, so agents recognize the file.
+pub fn image_extension(mime_type: &str) -> &'static str {
+    match mime_type {
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "image/tiff" => "tiff",
+        _ => "png",
+    }
+}
+
 /// "3m ago" for a time in ms since the epoch.
 pub fn ago(ms: u64) -> String {
     let now = std::time::SystemTime::now()

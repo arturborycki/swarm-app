@@ -17508,6 +17508,28 @@ impl TerminalView {
         } else {
             let clipboard_content = ctx.clipboard().read();
 
+            // swarm-term: a program on another host can't read this Mac's clipboard, so a
+            // copied image is sent there and its path typed, which agents take as an image.
+            #[cfg(unix)]
+            if !should_paste_in_input
+                && (is_cli_agent_paste || clipboard_content.plain_text.is_empty())
+                && let Some(host) = self.swarm_remote_host(ctx)
+            {
+                if let Some(paths) = clipboard_content.paths.as_ref().filter(|p| !p.is_empty()) {
+                    self.swarm_upload_and_insert(host, paths, ctx);
+                    return;
+                }
+                if let Some(image) = clipboard_content.images.as_ref().and_then(|images| images.first()) {
+                    let name = format!("pasted.{}", crate::swarm::image_extension(&image.mime_type));
+                    let data = image.data.clone();
+                    let target = host.clone();
+                    self.swarm_send_and_insert(host, "an image", "the image", ctx, async move {
+                        warp_terminal::local_tty::daemon::upload_image(&target, &name, data).await
+                    });
+                    return;
+                }
+            }
+
             if is_cli_agent_paste && clipboard_content.has_image_data() {
                 if !cfg!(windows) {
                     self.write_user_bytes_to_pty(vec![escape_sequences::C0::SYN], ctx);
@@ -27523,25 +27545,47 @@ impl TerminalView {
     /// they landed, as dropping them on a local session types their paths.
     #[cfg(unix)]
     fn swarm_upload_and_insert(&mut self, host: String, paths: &[String], ctx: &mut ViewContext<Self>) {
-        use warp_terminal::local_tty::daemon;
-        let Some(daemons) = daemon::daemons() else { return };
         let local: Vec<std::path::PathBuf> = paths.iter().map(std::path::PathBuf::from).collect();
         let count = local.len();
+        let what = if count == 1 { "1 file".to_string() } else { format!("{count} files") };
+        let target = host.clone();
+        self.swarm_send_and_insert(host, &what, "the files", ctx, async move {
+            warp_terminal::local_tty::daemon::upload_files(&target, &local).await
+        });
+    }
+
+    /// swarm-term: runs `upload`, saying that `what` is on its way to `host`, and types the paths
+    /// it returns.
+    #[cfg(unix)]
+    fn swarm_send_and_insert(
+        &mut self,
+        host: String,
+        what: &str,
+        failed: &'static str,
+        ctx: &mut ViewContext<Self>,
+        upload: impl std::future::Future<Output = anyhow::Result<Vec<String>>> + Send + 'static,
+    ) {
+        let Some(daemons) = warp_terminal::local_tty::daemon::daemons() else { return };
         let toast_id = format!("swarm-upload-{}", self.view_id);
         let window_id = ctx.window_id();
-        let text = format!("Sending {} to {host}…", if count == 1 { "1 file".to_string() } else { format!("{count} files") });
+        let text = format!("Sending {what} to {host}…");
         let toast = DismissibleToast::new(text, ToastFlavor::Default).with_object_id(toast_id.clone());
         ToastStack::handle(ctx).update(ctx, |stack, ctx| stack.add_persistent_toast(toast, window_id, ctx));
-        let target = host.clone();
-        let rx = daemons.run(async move { daemon::upload_files(&target, &local).await });
+        let rx = daemons.run(upload);
         let _ = ctx.spawn(async move { rx.recv().await }, move |me, result, ctx| {
             ToastStack::handle(ctx).update(ctx, |stack, ctx| stack.remove_toast_by_identifier(toast_id, window_id, ctx));
             match result {
                 Ok(Ok(remote)) => {
                     let input = warpui::clipboard_utils::escaped_paths_str(&remote, Some(ShellFamily::Posix));
-                    me.typed_characters_on_terminal(&input, ctx);
+                    // Agents take a pasted path to an image as the image.
+                    if me.should_write_typed_chars_to_pty(ctx) && me.model.lock().needs_bracketed_paste() {
+                        let input = format!("{BRACKETED_PASTE_PREFIX}{input}{BRACKETED_PASTE_SUFFIX}");
+                        me.write_user_bytes_to_pty(input.into_bytes(), ctx);
+                    } else {
+                        me.typed_characters_on_terminal(&input, ctx);
+                    }
                 }
-                Ok(Err(e)) => me.show_error_toast(format!("Couldn't send the files to {host}: {e:#}"), ctx),
+                Ok(Err(e)) => me.show_error_toast(format!("Couldn't send {failed} to {host}: {e:#}"), ctx),
                 Err(_) => {}
             }
         });

@@ -95,7 +95,9 @@ pub fn ssh_session(ctx: &GeneratorContext) -> Option<ChipValue> {
         )
     {
         let user = session.user();
-        Some(ChipValue::Text(format!("{}@{}", user, session.hostname())))
+        // swarm-term: an ssh alias doesn't say which user it logs in as.
+        let user = if user.is_empty() { String::new() } else { format!("{user}@") };
+        Some(ChipValue::Text(format!("{user}{}", session.hostname())))
     } else {
         None
     }

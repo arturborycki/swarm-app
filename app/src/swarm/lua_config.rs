@@ -378,6 +378,35 @@ pub fn config_path() -> PathBuf {
     base.join("swarm").join("init.lua")
 }
 
+/// What a new init.lua says: nothing is set, so it changes nothing.
+const STARTER: &str = r#"-- Swarm's configuration. Changes apply when you save; Swarm tells you about mistakes.
+-- Every function, with examples: https://swarm-term.com/docs/lua/
+-- To try things out live, run: swarmctl repl
+
+-- Remove the dashes to use an example.
+
+-- A key sequence: Ctrl-G, then N, opens a tab.
+-- swarm.bind("ctrl+g>n", "tab.new")
+
+-- A command of your own, in the command palette and as `swarmctl do dev`.
+-- swarm.action{ name = "dev", title = "Start Dev Server", run = function()
+--   swarm.new{ name = "dev", cwd = "~/src/app", run = "npm run dev" }
+-- end }
+"#;
+
+/// Makes the file, with a few examples in comments, if it isn't there.
+pub fn create_if_missing(path: &Path) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file.write_all(STARTER.as_bytes()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// The newest change to init.lua or a Lua file beside it (`require`d ones).
 pub fn modified(path: &Path) -> Option<std::time::SystemTime> {
     let own = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;

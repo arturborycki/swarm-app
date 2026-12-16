@@ -28032,11 +28032,15 @@ impl TypedActionView for Workspace {
             #[cfg(unix)]
             SwarmReloadLuaConfig => self.swarm_reload_lua_config(true, ctx),
             #[cfg(unix)]
+            SwarmOpenLuaConfig => self.swarm_open_lua_config(ctx),
+            #[cfg(unix)]
             SwarmTogglePanels => self.swarm_toggle_panels(ctx),
             #[cfg(not(unix))]
             SwarmTogglePanels => {}
             #[cfg(not(unix))]
             SwarmReloadLuaConfig => {}
+            #[cfg(not(unix))]
+            SwarmOpenLuaConfig => {}
             #[cfg(not(unix))]
             SwarmCheckForUpdates => {}
             #[cfg(unix)]

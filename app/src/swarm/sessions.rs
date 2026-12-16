@@ -314,9 +314,15 @@ impl SwarmSessions {
         for (id, status) in &statuses {
             let key = (host.clone(), id.clone());
             let old = self.statuses.get(&key);
-            let muted = self.sessions_on(host.as_deref()).iter().any(|s| &s.id == id && is_muted(s));
+            let session = self.sessions_on(host.as_deref()).iter().find(|s| &s.id == id);
+            let (muted, quiet) = session.map_or((false, false), |s| (is_muted(s), is_quiet(s)));
             if !first && !muted && old != Some(status) {
-                news.extend(self.program_news(host.as_deref(), id, old, status));
+                let mut program = self.program_news(host.as_deref(), id, old, status);
+                if quiet {
+                    let state = status.headline().map(|r| r.state);
+                    program.retain(|(_, _, _, needs_user)| tells_when_quiet(*needs_user, state));
+                }
+                news.extend(program);
             }
         }
         let changed = self.statuses.iter().filter(|((h, _), _)| *h == host).count() != statuses.len()
@@ -774,6 +780,16 @@ fn last_activity_ms(session: &DaemonSession) -> u64 {
     session.last_output_ms.max(session.last_input_ms).max(ended).max(session.created_ms)
 }
 
+/// Whether a quiet session's news is shown: its program needs the user, or failed.
+fn tells_when_quiet(needs_user: bool, state: Option<daemon::StatusState>) -> bool {
+    needs_user || state == Some(daemon::StatusState::Error)
+}
+
+/// Whether `session` only notifies when it needs the user or fails (see [`daemon::META_QUIET`]).
+fn is_quiet(session: &DaemonSession) -> bool {
+    session.ui.get(daemon::META_QUIET).is_some_and(|v| v == "1")
+}
+
 /// Whether the user muted `session` (see [`daemon::META_MUTED`]).
 fn is_muted(session: &DaemonSession) -> bool {
     session.ui.get(daemon::META_MUTED).is_some_and(|v| v == "1")
@@ -836,7 +852,7 @@ fn announce(text: String, ctx: &mut ModelContext<SwarmSessions>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{may_notify, new_notification, runs_a_shell, SessionMark, SessionStatus};
+    use super::{is_muted, is_quiet, may_notify, new_notification, runs_a_shell, SessionMark, SessionStatus, tells_when_quiet};
     use warp_terminal::local_tty::daemon;
 
     #[test]
@@ -905,6 +921,17 @@ mod tests {
         assert!(!daemon::is_open(&s), "a script watching its output");
         s.clients.push(client("swarm-app"));
         assert!(daemon::is_open(&s));
+    }
+
+    #[test]
+    fn a_quiet_session_is_marked_in_its_metadata() {
+        let mut s = session();
+        assert!(!is_quiet(&s));
+        s.ui.insert(daemon::META_QUIET.into(), "1".into());
+        assert!(is_quiet(&s) && !is_muted(&s));
+        assert!(tells_when_quiet(true, Some(daemon::StatusState::Blocked)));
+        assert!(tells_when_quiet(false, Some(daemon::StatusState::Error)));
+        assert!(!tells_when_quiet(false, Some(daemon::StatusState::Done)));
     }
 
     fn status(name: Option<&str>, cwd: Option<&str>) -> SessionStatus {

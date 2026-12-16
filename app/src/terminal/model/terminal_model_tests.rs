@@ -2420,7 +2420,7 @@ fn a_running_program_without_shell_integration_shows_its_output() {
     // As in a new tab: the shell hasn't reported anything yet.
     terminal.block_list_mut().reinit_shell(None);
     assert!(!terminal.block_list().is_bootstrapped());
-    let hooks = warp_terminal::local_tty::daemon::running_program_hooks(id, "zsh", "serve", "/tmp", "/");
+    let hooks = warp_terminal::local_tty::daemon::running_program_hooks(id, "zsh", "serve", "/tmp", "/", None);
     terminal.process_bytes(hooks.as_slice());
     terminal.process_bytes("ready\r\n");
 

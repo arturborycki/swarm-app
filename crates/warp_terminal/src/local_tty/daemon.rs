@@ -49,6 +49,9 @@ pub const META_GROUP: &str = "group";
 /// "1" when the user muted the session: its program's news sends no
 /// notification and doesn't count in the Dock badge.
 pub const META_MUTED: &str = "muted";
+/// "1" for a session that only notifies when its program needs the user or fails
+/// (`quiet` in `swarm.agent.start`): whoever started it follows the rest.
+pub const META_QUIET: &str = "quiet";
 /// A command to run again when the session is recreated after a reboot.
 pub const META_RESTART: &str = swarm_client::swarm_proto::META_RESTART;
 /// Set by `swarmctl up` (layouts): the layout's name, the session's tab and
@@ -361,7 +364,9 @@ pub fn without_reattach_keys(
 /// session sends none itself, and until they come the model takes all output
 /// for a starting shell's and keeps it hidden. They are what a shell with the
 /// integration sends from its start to the moment a command runs.
-pub fn running_program_hooks(warp_session_id: u64, shell: &str, command: &str, cwd: &str, home: &str) -> Vec<u8> {
+pub fn running_program_hooks(warp_session_id: u64, shell: &str, command: &str, cwd: &str, home: &str, host: Option<&str>) -> Vec<u8> {
+    // What the prompt shows for a remote session: as much as its ssh destination says.
+    let (user, hostname) = host.map_or(("", ""), |h| h.rsplit_once('@').unwrap_or(("", h)));
     use serde_json::json;
     let id = warp_session_id;
     let block = |n: u8| format!("precmd-{id}-{n}");
@@ -373,7 +378,7 @@ pub fn running_program_hooks(warp_session_id: u64, shell: &str, command: &str, c
     };
     let dcs = |hook: &serde_json::Value| format!("\x1bP$d{}\x1b\\", hex::encode(hook.to_string()));
     let ready = [
-        json!({ "hook": "InitShell", "value": { "session_id": id, "shell": shell, "user": "", "hostname": "" } }),
+        json!({ "hook": "InitShell", "value": { "session_id": id, "shell": shell, "user": user, "hostname": hostname } }),
         finished(0),
         precmd(0),
         // What isn't known is empty; the hook isn't accepted without these fields.
@@ -390,7 +395,7 @@ pub fn running_program_hooks(warp_session_id: u64, shell: &str, command: &str, c
 }
 
 /// [`running_program_hooks`] for `session`, as far as the daemon knows what runs in it.
-fn unmanaged_hooks(warp_session_id: u64, session: &SessionInfo, is_remote: bool) -> Vec<u8> {
+fn unmanaged_hooks(warp_session_id: u64, session: &SessionInfo, host: Option<&str>) -> Vec<u8> {
     let argv0 = session.command.first().map(|p| p.rsplit('/').next().unwrap_or(p).trim_start_matches('-'));
     let shell = argv0.filter(|p| matches!(*p, "zsh" | "bash" | "fish"));
     let command = match (&session.foreground, shell) {
@@ -398,8 +403,8 @@ fn unmanaged_hooks(warp_session_id: u64, session: &SessionInfo, is_remote: bool)
         (None, Some(shell)) => shell.to_string(),
         (None, None) => session.command.join(" "),
     };
-    let home = if is_remote { String::new() } else { std::env::var("HOME").unwrap_or_default() };
-    running_program_hooks(warp_session_id, shell.unwrap_or("zsh"), &clean_text(&command), session.cwd.as_deref().unwrap_or(""), &home)
+    let home = if host.is_some() { String::new() } else { std::env::var("HOME").unwrap_or_default() };
+    running_program_hooks(warp_session_id, shell.unwrap_or("zsh"), &clean_text(&command), session.cwd.as_deref().unwrap_or(""), &home, host)
 }
 
 pub use swarm_client::swarm_proto::SessionInfo as DaemonSession;
@@ -792,7 +797,7 @@ impl DaemonSpawner {
             if let Some(id) = unmanaged_id.filter(|_| !readonly) {
                 UNMANAGED.lock().unwrap().insert(info.id.clone(), id);
             }
-            let hooks = unmanaged_id.map(|id| unmanaged_hooks(id, &info, host.is_some())).unwrap_or_default();
+            let hooks = unmanaged_id.map(|id| unmanaged_hooks(id, &info, host.as_deref())).unwrap_or_default();
             return self.bridge(host, client, info, att, hooks, true);
         }
 
@@ -1711,6 +1716,16 @@ pub async fn upload_files(host: &str, paths: &[std::path::PathBuf]) -> Result<Ve
         .filter_map(|p| p.file_name())
         .map(|name| format!("{home}/{dir}/{}", name.to_string_lossy()))
         .collect())
+}
+
+/// [`upload_files`] for an image that isn't a file yet (a screenshot on the clipboard): it lands
+/// as `name`.
+pub async fn upload_image(host: &str, name: &str, data: Vec<u8>) -> Result<Vec<String>> {
+    // Only this user can read it here, and it's gone once it's sent.
+    let dir = tempfile::Builder::new().prefix("swarm-paste").tempdir().context("make a temporary folder")?;
+    let path = dir.path().join(name);
+    std::fs::write(&path, data).context("write the image")?;
+    upload_files(host, &[path]).await
 }
 
 /// Swarm's state dir (`SWARM_STATE_DIR` or the platform default).

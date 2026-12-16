@@ -70,6 +70,18 @@ impl Workspace {
         );
     }
 
+    /// Opens init.lua in an editor, making it first if there is none (Open Configuration).
+    pub(super) fn swarm_open_lua_config(&mut self, ctx: &mut ViewContext<Self>) {
+        let path = lua_config::config_path();
+        if let Err(e) = lua_config::create_if_missing(&path) {
+            self.swarm_alert("Couldn't make init.lua", format!("{}: {e}", path.display()), ctx);
+            return;
+        }
+        if !crate::util::file::external_editor::open_text_file_to_edit(&path, ctx) {
+            self.swarm_alert("Couldn't open init.lua", format!("Open it in an editor yourself: {}", path.display()), ctx);
+        }
+    }
+
     /// Loads init.lua again if it changed since the last load, or always with `force`
     /// (Reload Configuration), when it also reports the result.
     pub(super) fn swarm_reload_lua_config(&mut self, force: bool, ctx: &mut ViewContext<Self>) {
