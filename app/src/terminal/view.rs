@@ -2375,6 +2375,9 @@ pub struct TerminalViewRenderContext {
     /// Context for struct containing information about blocks and AI blocks used to render
     /// AI-specific decoration in the blocklist element.
     pub ai_render_context: Rc<RefCell<BlocklistAIRenderContext>>,
+
+    /// swarm-term: what's on screen, for keyboard hints, and their labels.
+    pub swarm_hints: crate::swarm::hints::ScreenHandle,
 }
 
 #[derive(Default)]
@@ -2916,6 +2919,8 @@ pub struct TerminalView {
     cli_subagent_views: HashMap<BlockId, ViewHandle<CLISubagentView>>,
     /// swarm-term: copy mode is on; `true` once `v` started a selection.
     swarm_copy_mode: Option<bool>,
+    /// swarm-term: what the last frame showed, and the keyboard hints on it while they're shown.
+    swarm_hints: crate::swarm::hints::ScreenHandle,
     /// swarm-term: resize mode is on (`Ctrl-B r`): the arrow keys resize the pane.
     swarm_resize_mode: bool,
     /// swarm-term: copy mode's selection takes whole lines (`V`).
@@ -4530,6 +4535,7 @@ impl TerminalView {
             ignore_next_set_title_event: false,
             cli_subagent_views: Default::default(),
             swarm_copy_mode: None,
+            swarm_hints: Default::default(),
             swarm_resize_mode: false,
             swarm_copy_lines: false,
             swarm_copy_count: 0,
@@ -24231,6 +24237,101 @@ impl TerminalView {
         ctx.notify();
     }
 
+    /// swarm-term: labels what's on screen that can be opened or copied. Returns false, with
+    /// a toast saying so, if there's nothing.
+    pub fn swarm_hints_show(&mut self, ctx: &mut ViewContext<Self>) -> bool {
+        use crate::swarm::hints::{Files, Grid, Hints, find, lines};
+        if self.swarm_hints.borrow().visible() {
+            self.swarm_hints_end(ctx);
+            return false;
+        }
+        let spans = self.swarm_hints.borrow().spans().to_vec();
+        let rules = crate::swarm::lua_config::link_patterns();
+        let here = self.pwd_if_local(ctx);
+        let mut files = Files { folder: None, now: here.clone().map(PathBuf::from), home: dirs::home_dir(), lookups: 0 };
+        let mut found = Vec::new();
+        {
+            let model = self.model.lock();
+            for span in &spans {
+                let grid = match span.grid {
+                    Grid::FullScreen => {
+                        files.folder = here.clone().map(PathBuf::from);
+                        model.alt_screen().grid_handler()
+                    }
+                    Grid::Command(index) | Grid::Output(index) => {
+                        let Some(block) = model.block_list().block_at(BlockIndex(index)) else { continue };
+                        let remote = self.is_block_considered_remote(block.session_id(), None, ctx);
+                        files.folder = block.pwd().filter(|_| !remote).map(PathBuf::from);
+                        let grid = if matches!(span.grid, Grid::Command(_)) { block.prompt_and_command_grid() } else { block.output_grid() };
+                        grid.grid_handler()
+                    }
+                };
+                for line in lines(grid, &span.rows) {
+                    let in_line = find(&line, &rules, link_detection::swarm_link_uri, |word| files.target(word));
+                    found.push((span.grid, line, in_line));
+                }
+            }
+        }
+        let hints = Hints::new(found);
+        let shown = hints.is_some();
+        self.swarm_hints.borrow_mut().hints = hints;
+        if shown {
+            ctx.focus_self();
+        } else {
+            self.swarm_toast("No links, paths or commits on screen".to_string(), ctx);
+        }
+        ctx.notify();
+        shown
+    }
+
+    fn swarm_toast(&self, text: String, ctx: &mut ViewContext<Self>) {
+        let window_id = ctx.window_id();
+        ToastStack::handle(ctx).update(ctx, |stack, ctx| {
+            stack.add_ephemeral_toast(DismissibleToast::new(text, ToastFlavor::Default), window_id, ctx);
+        });
+    }
+
+    fn swarm_hints_end(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.swarm_hints.borrow_mut().hints.take().is_some() {
+            self.redetermine_global_focus(ctx);
+            ctx.notify();
+        }
+    }
+
+    fn swarm_hint_key(&mut self, letter: char, ctx: &mut ViewContext<Self>) {
+        use crate::swarm::hints::{Target, Typed};
+        if !self.swarm_hints.borrow().visible() {
+            // The screen they were on is gone: the key is for what's there now.
+            self.swarm_hints_end(ctx);
+            self.typed_characters_on_terminal(&letter.to_string(), ctx);
+            return;
+        }
+        let typed = self.swarm_hints.borrow_mut().hints.as_mut().map(|h| h.press(letter));
+        let Some(Typed::Chosen { target, copy }) = typed else {
+            if typed == Some(Typed::NoSuchLabel) {
+                self.swarm_hints_end(ctx);
+            }
+            ctx.notify();
+            return;
+        };
+        self.swarm_hints_end(ctx);
+        match target {
+            Target::Url(url) if !copy => ctx.open_url(&url),
+            Target::Link { uri, .. } if !copy => self.open_hyperlink_uri(&uri, ctx),
+            #[cfg(feature = "local_fs")]
+            Target::File { path, line, column, .. } if !copy => {
+                let line = line.map(|line_num| warp_util::path::LineAndColumnArg { line_num, column_num: column });
+                self.open_file_path(path, line, ctx);
+            }
+            target => {
+                let text = target.text().to_string();
+                let shown = if text.chars().count() > 60 { format!("{}…", text.chars().take(60).collect::<String>()) } else { text.clone() };
+                ctx.clipboard().write(ClipboardContent::plain_text(text));
+                self.swarm_toast(format!("Copied {shown}"), ctx);
+            }
+        }
+    }
+
     fn swarm_copy_mode_exit(&mut self, ctx: &mut ViewContext<Self>) {
         self.swarm_copy_lines = false;
         self.swarm_copy_count = 0;
@@ -25102,6 +25203,7 @@ impl TerminalView {
             hovered_secret: self.hovered_secret,
             horizontal_clipped_scroll_state: self.horizontal_clipped_scroll_state.clone(),
             ai_render_context: self.ai_render_context.clone(),
+            swarm_hints: self.swarm_hints.clone(),
         }
     }
 
@@ -28287,6 +28389,9 @@ impl TypedActionView for TerminalView {
             | SwarmCopyModeSearch
             | SwarmCopyModeYank
             | SwarmCopyModeExit
+            | SwarmHintKey(_)
+            | SwarmHintBackspace
+            | SwarmHintsEnd
             | SwarmSendPrefix(_)
             | SwarmSendBytes(_)
             | SwarmResizeModeEnter
@@ -28638,6 +28743,8 @@ impl TypedActionView for TerminalView {
             JumpToLatestAgentMessage => self.jump_to_latest_agent_message(ctx),
             BookmarkSelectedBlock => self.bookmark_selected_block(ctx),
             UserInputSequence(bytes) => self.user_input_sequence(bytes, ctx),
+            // Any other key while hints are shown ends them, and does nothing else.
+            ControlSequence(_) | KeyDown(_) | TypedCharacters(_) if self.swarm_hints.borrow().visible() => self.swarm_hints_end(ctx),
             ControlSequence(bytes) => self.control_sequence_on_terminal(bytes, ctx),
             KeyDown(chars) => self.keydown_on_terminal(chars, ctx),
             TypedCharacters(chars) => self.typed_characters_on_terminal(chars, ctx),
@@ -28838,6 +28945,14 @@ impl TypedActionView for TerminalView {
                 }
             }
             SwarmCopyModeExit => self.swarm_copy_mode_exit(ctx),
+            SwarmHintKey(letter) => self.swarm_hint_key(*letter, ctx),
+            SwarmHintBackspace => {
+                if !self.swarm_hints.borrow_mut().hints.as_mut().is_some_and(|h| h.backspace()) {
+                    self.swarm_hints_end(ctx);
+                }
+                ctx.notify();
+            }
+            SwarmHintsEnd => self.swarm_hints_end(ctx),
             SwarmSendBytes(bytes) => {
                 if self.is_long_running() {
                     self.write_to_pty(bytes.clone(), ctx);
@@ -30217,6 +30332,7 @@ impl View for TerminalView {
             self.swarm_resize_mode(false, ctx);
         }
         if blur_ctx.is_self_blurred() {
+            self.swarm_hints.borrow_mut().hints = None;
             // Make sure to close link tooltips when terminal view is not in focus.
             self.open_grid_link_tool_tip.take();
 
@@ -30250,7 +30366,9 @@ impl View for TerminalView {
             context.set.insert("VoltronActive");
         }
 
-        if self.swarm_copy_mode.is_some() {
+        if self.swarm_hints.borrow().hints.is_some() {
+            context.set.insert("SwarmHints");
+        } else if self.swarm_copy_mode.is_some() {
             context.set.insert("SwarmCopyMode");
         }
         if self.swarm_resize_mode {

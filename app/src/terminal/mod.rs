@@ -26,7 +26,7 @@ mod block_filter;
 pub mod block_list_element;
 pub mod block_list_viewport;
 pub mod blockgrid_element;
-mod blockgrid_renderer;
+pub(crate) mod blockgrid_renderer;
 mod bootstrap;
 mod buy_credits_banner;
 pub mod color;

@@ -322,6 +322,20 @@ pub fn init(app: &mut AppContext) {
         app.register_fixed_bindings(bindings);
     }
 
+    // swarm-term: the letters of hints' labels, only while they're shown.
+    {
+        let hints = || id!("Terminal") & !id!("IMEOpen") & id!("SwarmHints");
+        let mut bindings = Vec::new();
+        for letter in 'a'..='z' {
+            bindings.push(FixedBinding::new(letter.to_string(), TerminalAction::SwarmHintKey(letter), hints()));
+            let upper = letter.to_ascii_uppercase();
+            bindings.push(FixedBinding::new(format!("shift-{upper}"), TerminalAction::SwarmHintKey(upper), hints()));
+        }
+        bindings.push(FixedBinding::new("backspace", TerminalAction::SwarmHintBackspace, hints()));
+        bindings.push(FixedBinding::new("escape", TerminalAction::SwarmHintsEnd, hints()));
+        app.register_fixed_bindings(bindings);
+    }
+
     // swarm-term: tmux-style prefix keys, when turned on in Settings → Keyboard Shortcuts.
     // Priority bindings, so the prefix wins over the input editor's own Ctrl-B and Ctrl-A.
     app.register_priority_bindings(swarm_prefix_bindings());
@@ -1312,6 +1326,7 @@ fn swarm_prefix_bindings() -> Vec<FixedBinding> {
         bind(&["p"], &|k| FixedBinding::new(k, W::ActivatePrevTab, when()));
         bind(&[","], &|k| FixedBinding::new(k, W::SwarmChoosePaneName, when()));
         bind(&["["], &|k| FixedBinding::new(k, W::SwarmCopyMode, when()));
+        bind(&["space"], &|k| FixedBinding::new(k, W::SwarmHints, when()));
         bind(&["w"], &|k| FixedBinding::new(k, palette.clone(), when()));
         bind(&["r"], &|k| FixedBinding::new(k, TerminalAction::SwarmResizeModeEnter, when()));
         bind(&[prefix], &|k| FixedBinding::new(k, TerminalAction::SwarmSendPrefix(byte), when()));
@@ -1343,7 +1358,7 @@ mod swarm_prefix_tests {
     #[test]
     fn prefix_bindings_parse() {
         let bindings = super::swarm_prefix_bindings();
-        // 29 keys after each of the two prefixes, and resize mode's 8 arrows plus 3 ways out.
-        assert_eq!(bindings.len(), 2 * 29 + 11);
+        // 30 keys after each of the two prefixes, and resize mode's 8 arrows plus 3 ways out.
+        assert_eq!(bindings.len(), 2 * 30 + 11);
     }
 }

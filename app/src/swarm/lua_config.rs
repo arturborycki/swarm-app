@@ -607,6 +607,7 @@ pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String
         )),
         "pane.rename" => app("workspace:rename_active_pane".into()),
         "pane.find" => app("terminal:find".into()),
+        "pane.hints" => app("swarm:hints".into()),
         "pane.clear" => app("terminal:clear_blocks".into()),
         "client.tab.new" | "tab.new" => app("workspace:new_tab".into()),
         "client.tab.next" | "tab.next" => app("workspace:activate_next_tab".into()),

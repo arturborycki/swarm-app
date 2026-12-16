@@ -11009,3 +11009,60 @@ fn visible_bootstrap_block_leaves_focus_on_tab_group_rename_editor() {
         }));
     });
 }
+
+#[test]
+fn swarm_hints_take_the_keyboard_until_one_is_chosen() {
+    use crate::swarm::hints::Grid;
+    App::test((), |mut app| async move {
+        initialize_app_for_terminal_view(&mut app);
+        app.add_singleton_model(|_| crate::workspace::ToastStack);
+        app.add_singleton_model(ImportedConfigModel::new);
+        app.update(|ctx| {
+            crate::terminal::init(ctx);
+            crate::editor::init(ctx);
+        });
+        let (window_id, terminal) = add_window_with_id_and_terminal(&mut app, None);
+        let show = |app: &mut App| {
+            terminal.update(app, |view, ctx| {
+                assert!(view.swarm_hints_show(ctx));
+                assert!(view.swarm_hints.borrow().visible());
+            })
+        };
+        terminal.update(&mut app, |view, ctx| {
+            assert!(!view.swarm_hints_show(ctx), "nothing was shown yet");
+            let block = {
+                let mut model = view.model.lock();
+                model.simulate_block("git log", "commit c8b274c\r\nsee 8fc2cfb\r\n");
+                model.block_list().blocks().iter().position(|b| !b.output_grid().is_empty()).expect("a block with output")
+            };
+            view.swarm_hints.borrow_mut().show(Grid::Output(block), 0..2);
+            view.focus_terminal(ctx);
+        });
+        let press = |app: &mut App, key: &str| {
+            let key = warpui::keymap::Keystroke::parse(key).expect("valid keystroke");
+            app.dispatch_keystroke(window_id, &[terminal.id()], &key, false).expect("dispatch should succeed")
+        };
+        let copied = |app: &mut App| terminal.update(app, |_, ctx| ctx.clipboard().read().plain_text);
+
+        show(&mut app);
+        assert!(press(&mut app, "a"));
+        assert_eq!(copied(&mut app), "8fc2cfb", "the last one on screen has the first letter");
+        show(&mut app);
+        assert!(press(&mut app, "shift-S"));
+        assert_eq!(copied(&mut app), "c8b274c");
+        show(&mut app);
+        assert!(press(&mut app, "escape"));
+        terminal.read(&app, |view, _| assert!(!view.swarm_hints.borrow().visible()));
+        // A letter without a label ends them, and so does a key that isn't a letter.
+        show(&mut app);
+        assert!(press(&mut app, "z"));
+        terminal.read(&app, |view, _| assert!(!view.swarm_hints.borrow().visible()));
+        show(&mut app);
+        terminal.update(&mut app, |view, ctx| {
+            view.handle_action(&TerminalAction::TypedCharacters("1".into()), ctx);
+            assert!(!view.swarm_hints.borrow().visible());
+            assert_eq!(view.input().as_ref(ctx).buffer_text(ctx), "");
+        });
+        assert_eq!(copied(&mut app), "c8b274c");
+    });
+}

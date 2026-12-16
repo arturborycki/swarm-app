@@ -160,6 +160,8 @@ pub enum WorkspaceAction {
     SwarmInsertPath,
     /// swarm-term: copy mode in the focused session (keyboard selection).
     SwarmCopyMode,
+    /// swarm-term: labels links, paths and commits on screen, to open or copy one by typing.
+    SwarmHints,
     /// swarm-term: preview the selected path with Quick Look (or open a
     /// selected link).
     SwarmQuickLook,
@@ -1260,6 +1262,7 @@ impl WorkspaceAction {
             | SwarmOpenPort { .. }
             | SwarmInsertPath
             | SwarmCopyMode
+            | SwarmHints
             | SwarmQuickLook
             | SwarmRetryConnections
             | SwarmRestartSession(_)

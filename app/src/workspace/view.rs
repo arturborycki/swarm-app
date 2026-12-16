@@ -28005,6 +28005,11 @@ impl TypedActionView for Workspace {
                     }
                 }
             }
+            SwarmHints => {
+                if let Some(view) = self.active_tab_pane_group().as_ref(ctx).focused_session_view(ctx) {
+                    view.update(ctx, |view, ctx| view.swarm_hints_show(ctx));
+                }
+            }
             SwarmQuickLook => self.swarm_quick_look(ctx),
             SwarmShowSession(warp_session_id) => {
                 let found = self.tabs.iter().enumerate().find_map(|(index, tab)| {

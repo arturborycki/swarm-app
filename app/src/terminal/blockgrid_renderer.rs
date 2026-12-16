@@ -242,6 +242,14 @@ impl BlockGridRenderer for BlockGrid {
     }
 }
 
+/// swarm-term: the (displayed) rows of `grid` that `draw` paints.
+pub fn painted_rows(grid: &BlockGrid, grid_origin: Vector2F, origin: Vector2F, params: &BlockGridParams) -> std::ops::Range<usize> {
+    let cell_size = params.grid_render_params.cell_size;
+    let len = grid.len_displayed();
+    let below = hidden_rows_below(grid_origin, origin, cell_size, params.bounds, len);
+    hidden_rows_above(grid_origin, origin, cell_size)..len.saturating_sub(below)
+}
+
 fn lines_to_pixels(line: usize, cell_size: Vector2F) -> Vector2F {
     vec2f(0., line as f32 * cell_size.y())
 }

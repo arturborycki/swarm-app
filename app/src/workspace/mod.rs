@@ -980,6 +980,9 @@ pub fn init(app: &mut AppContext) {
         EditableBinding::new("swarm:new_agent", "New agent…", WorkspaceAction::SwarmNewAgent)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),
+        EditableBinding::new("swarm:hints", "Open or copy by key: label links, paths and commits", WorkspaceAction::SwarmHints)
+            .with_group(bindings::BindingGroup::Settings.as_str())
+            .with_context_predicate(id!("Workspace")),
         EditableBinding::new("swarm:connect_host", "Connect to host…", WorkspaceAction::SwarmShowConnect)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),
