@@ -287,7 +287,7 @@ impl SettingsWidget for DaemonWidget {
                     let live = DaemonStatus {
                         sessions: sessions.len(),
                         running: sessions.iter().filter(|s| s.is_running()).count(),
-                        detached: sessions.iter().filter(|s| s.is_running() && s.clients.is_empty()).count(),
+                        detached: sessions.iter().filter(|s| s.is_running() && !daemon::is_open(s)).count(),
                         ..status.clone()
                     };
                     let (h, d) = describe(&live);
@@ -954,7 +954,8 @@ impl SettingsWidget for SessionsWidget {
                             _ => "exited".into(),
                         },
                     };
-                    let attached = match s.clients.iter().filter(|c| c.name != crate::swarm::sessions::WATCH_CLIENT).count() {
+                    let attached = match s.clients.iter().filter(|c| c.name != daemon::WATCH_CLIENT).count() {
+                        _ if !s.is_running() => "output kept a while".to_string(),
                         0 => "detached".to_string(),
                         1 => "open".to_string(),
                         n => format!("open in {n} places"),

@@ -503,7 +503,7 @@ fn arg_str<'a>(args: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(|v| v.as_str())
 }
 
-/// The app's actions under short names, as in Rex: the editable binding each one runs.
+/// The app's actions under short names: the editable binding each one runs.
 /// Names with a `:` are editable bindings already.
 pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String> {
     if name.contains(':') {
@@ -724,7 +724,7 @@ pub fn context_flags() -> Vec<&'static str> {
     };
     let mut out = vec![loaded.flag];
     let modes = MODES.lock().map(|m| m.clone()).unwrap_or_default();
-    // Only the innermost mode's keys apply (Rex checks the newest mode first; a key it
+    // Only the innermost mode's keys apply (a key it
     // doesn't bind falls through to what it does outside modes).
     if let Some((m, _)) = modes.last() {
         if let Some(f) = loaded.mode_flags.get(m) {

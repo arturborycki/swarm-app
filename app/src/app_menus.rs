@@ -1465,14 +1465,15 @@ fn swarm_status_sessions_submenu(title: String, host: Option<String>) -> MenuIte
         move |_props, ctx| {
             let mut items = Vec::new();
             #[cfg(unix)]
-            for session in crate::swarm::sessions::SwarmSessions::as_ref(ctx).sessions_on(host.as_deref()) {
+            for session in crate::swarm::sessions::SwarmSessions::as_ref(ctx).listed_on(host.as_deref()) {
                 let name = session.name.clone().unwrap_or_else(|| session.title.clone());
                 let state = if !session.is_running() {
                     "exited".to_string()
                 } else {
                     session.foreground.clone().unwrap_or_else(|| "idle".to_string())
                 };
-                let attached = if session.clients.is_empty() { " · detached" } else { "" };
+                let detached = session.is_running() && !warp_terminal::local_tty::daemon::is_open(session);
+                let attached = if detached { " · detached" } else { "" };
                 let tab = crate::swarm::ReattachTab::for_session(host.as_deref(), session);
                 items.push(MenuItem::Custom(CustomMenuItem::new(
                     &format!("{name} — {state}{attached}"),

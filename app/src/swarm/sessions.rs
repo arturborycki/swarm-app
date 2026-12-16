@@ -123,10 +123,6 @@ pub struct SessionStatus {
     pub segments: Vec<String>,
 }
 
-/// The client name swarmctl's output triggers watch sessions with: not a person
-/// attached elsewhere.
-pub const WATCH_CLIENT: &str = "swarm-watch";
-
 /// The session's badge (`swarm.badge` sets the `badge` metadata), shortened for a tab.
 pub fn badge_of(session: &DaemonSession) -> Option<String> {
     let b = session.ui.get("badge")?.trim();
@@ -447,7 +443,7 @@ impl SwarmSessions {
         // Attention ends when the session is gone, or (a lost connection) when
         // a client is attached to it again.
         self.attention.retain(|(h, id), _| {
-            *h != host || sessions.iter().any(|s| &s.id == id && (!s.is_running() || s.clients.is_empty()))
+            *h != host || sessions.iter().any(|s| &s.id == id && (!s.is_running() || !daemon::is_open(s)))
         });
         // Sessions a layout just started: opened together once they're all
         // there (`swarmctl up` makes them one after another).
@@ -480,7 +476,7 @@ impl SwarmSessions {
             daemon::set_session_meta(host.clone(), s.id.clone(), ui);
         }
         // Already open (reattached at launch, or in another window): left alone.
-        sessions.retain(|s| s.is_running() && s.clients.is_empty());
+        sessions.retain(|s| s.is_running() && !daemon::is_open(s));
         let order = |s: &DaemonSession, key: &str| s.ui.get(key).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
         sessions.sort_by_key(|s| (order(s, daemon::META_LAYOUT_TAB), order(s, daemon::META_LAYOUT_PANE)));
         if !sessions.is_empty() {
@@ -635,9 +631,15 @@ impl SwarmSessions {
         })
     }
 
+    /// `host`'s sessions to show in lists: not shells that were exited, which the
+    /// daemon keeps a while for their output.
+    pub fn listed_on(&self, host: Option<&str>) -> impl Iterator<Item = &DaemonSession> {
+        self.sessions_on(host).iter().filter(|s| !is_exited_shell(s))
+    }
+
     /// Running local sessions no client is attached to, oldest first.
     pub fn detached(&self) -> impl Iterator<Item = &DaemonSession> {
-        self.sessions_on(None).iter().filter(|s| s.is_running() && s.clients.is_empty())
+        self.sessions_on(None).iter().filter(|s| s.is_running() && !daemon::is_open(s))
     }
 
     /// The status of the session behind a terminal, by its Warp session id;
@@ -672,7 +674,7 @@ impl SwarmSessions {
         };
         // This app is one client of the session; any other is someone else.
         let me = daemon::client_name();
-        let mut others: Vec<String> = session.clients.iter().filter(|c| c.name != WATCH_CLIENT).map(|c| c.name.clone()).collect();
+        let mut others: Vec<String> = session.clients.iter().filter(|c| c.name != daemon::WATCH_CLIENT).map(|c| c.name.clone()).collect();
         if let Some(i) = others.iter().position(|n| *n == me) {
             others.remove(i);
         }
@@ -871,6 +873,44 @@ mod tests {
         assert!(may_notify(&mut last, 200_000, false));
     }
 
+    /// A running shell, open in the app.
+    fn session() -> daemon::DaemonSession {
+        serde_json::from_value(serde_json::json!({
+            "id": "01", "name": null, "title": "", "cwd": null, "command": ["/bin/zsh"], "pid": 1, "foreground": null,
+            "state": "Running", "created_ms": 0, "last_output_ms": 0, "last_input_ms": 0, "size": { "cols": 80, "rows": 24 },
+            "clients": [{ "client_id": "1", "name": "swarm-app", "readonly": false }], "ui": {}, "buffer_start": 0,
+            "buffer_end": 0, "alt_screen": false,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn exited_shells_and_watchers_dont_count() {
+        use daemon::{DaemonSession, SessionState};
+        let ended = |command: &[&str], code, signal| DaemonSession {
+            command: command.iter().map(|a| a.to_string()).collect(),
+            state: SessionState::Exited { code, signal, at_ms: 1 },
+            ..session()
+        };
+        assert!(super::is_exited_shell(&ended(&["/bin/zsh"], Some(0), None)));
+        assert!(super::is_exited_shell(&ended(&["/bin/zsh"], Some(1), None)));
+        assert!(!super::is_exited_shell(&ended(&["/bin/zsh"], None, Some(9))), "killed");
+        assert!(!super::is_exited_shell(&ended(&["make"], Some(0), None)), "a command's result");
+        assert!(!super::is_exited_shell(&session()), "running");
+
+        let client = |name: &str| {
+            let mut c = session().clients[0].clone();
+            c.name = name.to_string();
+            c
+        };
+        let mut s = session();
+        assert!(daemon::is_open(&s));
+        s.clients = vec![client(daemon::WATCH_CLIENT)];
+        assert!(!daemon::is_open(&s), "a script watching its output");
+        s.clients.push(client("swarm-app"));
+        assert!(daemon::is_open(&s));
+    }
+
     fn status(name: Option<&str>, cwd: Option<&str>) -> SessionStatus {
         SessionStatus {
             mark: SessionMark::Idle,
@@ -968,6 +1008,11 @@ fn may_notify(last: &mut u64, now: u64, urgent: bool) -> bool {
 /// plugin, for one, sends its events as `warp://cli-agent` notifications.
 fn is_machine_message(title: &str) -> bool {
     title.starts_with("warp://")
+}
+
+/// A shell that ended by itself (`exit`, Ctrl-D) rather than by a signal.
+fn is_exited_shell(session: &DaemonSession) -> bool {
+    matches!(session.state, daemon::SessionState::Exited { code: Some(_), .. }) && runs_a_shell(&session.command)
 }
 
 /// Whether a session's command is an interactive shell rather than a program

@@ -344,6 +344,15 @@ pub fn without_reattach_keys(
 pub use swarm_client::swarm_proto::SessionInfo as DaemonSession;
 pub use swarm_client::swarm_proto::SessionState;
 
+/// The client name swarmctl's output triggers watch sessions with: not a person
+/// attached elsewhere.
+pub const WATCH_CLIENT: &str = "swarm-watch";
+
+/// Whether someone has `session` open: this app, another one, or `swarmctl attach`.
+pub fn is_open(session: &DaemonSession) -> bool {
+    session.clients.iter().any(|c| c.name != WATCH_CLIENT)
+}
+
 /// Calls `on_change` with `host`'s full session list, now and after every
 /// change, reconnecting as needed. Stops once `on_change` returns `false`.
 pub fn watch_sessions(host: Option<String>, on_change: impl Fn(Vec<DaemonSession>) -> bool + Send + Sync + 'static) {
@@ -643,7 +652,7 @@ pub fn reattachable_sessions() -> Vec<DaemonSession> {
         }
     };
     sessions.retain(|s| {
-        s.is_running() && s.clients.is_empty() && s.ui.get(META_AUTO_ATTACH).map(String::as_str) == Some("true")
+        s.is_running() && !is_open(s) && s.ui.get(META_AUTO_ATTACH).map(String::as_str) == Some("true")
     });
     sessions.sort_by_key(|s| (s.ui.get(META_TAB_ORDER).and_then(|v| v.parse::<u64>().ok()).unwrap_or(u64::MAX), s.created_ms));
     sessions
@@ -1732,7 +1741,7 @@ pub async fn daemon_status(host: Option<&str>) -> Result<DaemonStatus> {
         linger: host.and(linger),
         sessions: sessions.len(),
         running: sessions.iter().filter(|s| s.is_running()).count(),
-        detached: sessions.iter().filter(|s| s.is_running() && s.clients.is_empty()).count(),
+        detached: sessions.iter().filter(|s| s.is_running() && !is_open(s)).count(),
     })
 }
 
@@ -1855,7 +1864,7 @@ pub async fn reopenable_sessions(host: &str) -> Result<Vec<DaemonSession>> {
         .await
         .context("timed out")??;
     sessions.retain(|s| {
-        s.is_running() && s.clients.is_empty() && s.ui.get(META_AUTO_ATTACH).map(String::as_str) == Some("true")
+        s.is_running() && !is_open(s) && s.ui.get(META_AUTO_ATTACH).map(String::as_str) == Some("true")
     });
     sessions.sort_by_key(|s| (s.ui.get(META_TAB_ORDER).and_then(|v| v.parse::<u64>().ok()).unwrap_or(u64::MAX), s.created_ms));
     Ok(sessions)

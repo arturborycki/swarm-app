@@ -628,7 +628,7 @@ impl View for SwarmPicker {
             let highlighted = index == self.cursor;
             let mark = if s.foreground.is_some() { SessionMark::Busy } else { SessionMark::Idle };
             let (icon, icon_color) = mark.icon(theme, self.host.as_deref());
-            let elsewhere = s.clients.iter().any(|c| c.name != me && c.name != super::sessions::WATCH_CLIENT);
+            let elsewhere = s.clients.iter().any(|c| c.name != me && c.name != daemon::WATCH_CLIENT);
 
             let checkbox = {
                 let mut box_ = Container::new(if checked {

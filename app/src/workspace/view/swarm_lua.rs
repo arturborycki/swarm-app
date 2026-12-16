@@ -632,7 +632,7 @@ impl Workspace {
         };
         let beside = beside_session.as_ref().and_then(|s| self.swarm_session_pane(s, ctx));
         // Shown somewhere else (another window, or another copy of the app): that one acts.
-        let elsewhere = |s: &Option<DaemonSession>| s.as_ref().is_some_and(|s| !s.clients.is_empty());
+        let elsewhere = |s: &Option<DaemonSession>| s.as_ref().is_some_and(daemon::is_open);
         let acts = shown.is_some()
             || beside.is_some()
             || (front && !elsewhere(&session) && !elsewhere(&beside_session));
