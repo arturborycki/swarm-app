@@ -601,7 +601,7 @@ pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String
         "pane.zoom" => app("pane_group:toggle_maximize_pane".into()),
         "config.reload" => app("swarm:reload_config".into()),
         "panel.toggle" => app("swarm:toggle_panels".into()),
-        "panel.set" | "tabs.report" | "notify" => Err(format!("{name} is for scripts; a key can't run it")),
+        "panel.set" | "tabs.report" | "notify" | "review.open" => Err(format!("{name} is for scripts; a key can't run it")),
         "pane.open" | "tab.open" => Err(format!(
             "{name} shows a session a script started (swarm.split, swarm.app.perform); a key can't name the session"
         )),
@@ -671,6 +671,8 @@ pub enum AppRequest {
     ReportTabs { reply: String },
     /// Show, update or (`None`) remove a script's panel.
     Panel { name: String, panel: Option<super::panels::Panel> },
+    /// Show the changes in the repository at `path` since it left `base`, beside the message's session.
+    Review { path: PathBuf, base: String },
     /// Anything a key could do, on the message's session's pane.
     Run(Target),
 }
@@ -694,6 +696,10 @@ pub fn app_request(name: &str, args: &serde_json::Value) -> Result<AppRequest, S
             body: arg_str(args, "body").unwrap_or_default().to_string(),
             urgent: args.get("urgent").and_then(|v| v.as_bool()).unwrap_or(false),
         }),
+        "review.open" => match (arg_str(args, "path"), arg_str(args, "base")) {
+            (Some(path), Some(base)) => Ok(AppRequest::Review { path: PathBuf::from(path), base: base.to_string() }),
+            _ => Err("review.open needs path and base".into()),
+        },
         "tabs.report" => Ok(AppRequest::ReportTabs { reply: arg_str(args, "reply").unwrap_or_default().to_string() }),
         "panel.set" => super::panels::parse(args).map(|(name, panel)| AppRequest::Panel { name, panel }),
         "pane.focus" if args.get("direction").is_none() => Ok(AppRequest::Focus),

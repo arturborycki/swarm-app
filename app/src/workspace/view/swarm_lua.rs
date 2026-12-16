@@ -10,9 +10,12 @@ use warpui::keymap::macros::*;
 use warpui::keymap::{BindingDescription, EditableBinding, FixedBinding, Keystroke, Trigger};
 use warpui::{SingletonEntity, ViewContext};
 
-use super::Workspace;
+use super::{CodeReviewPaneContext, Workspace};
 use super::swarm_tools::swarmctl_command;
+use crate::code::buffer_location::LocalOrRemotePath;
 use crate::code::editor_management::CodeSource;
+use crate::code_review::diff_state::DiffMode;
+use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
 use crate::swarm::lua_config::{self, AppRequest, Config, Loaded, Target};
 use crate::swarm::{board, notify, panels};
 use crate::swarm::sessions::SwarmSessions;
@@ -746,6 +749,19 @@ impl Workspace {
                     self.swarm_restore_focus(before, ctx);
                 }
             }
+            AppRequest::Review { path, base } => {
+                match (shown, session) {
+                    (Some((index, view)), _) => {
+                        self.activate_tab(index, ctx);
+                        ctx.focus(&view);
+                    }
+                    (None, Some(session)) => {
+                        self.add_swarm_tab(&crate::swarm::ReattachTab::for_session(host.as_deref(), &session), ctx);
+                    }
+                    (None, None) => {}
+                }
+                self.swarm_review(path, base, ctx);
+            }
             AppRequest::Focus => match (shown, session) {
                 (Some((index, view)), _) => {
                     self.activate_tab(index, ctx);
@@ -828,6 +844,23 @@ impl Workspace {
             let text = format!("{title}\n{body}");
             self.toast_stack.update(ctx, |toasts, ctx| toasts.add_persistent_toast(DismissibleToast::default(text), ctx));
         }
+    }
+
+    /// Opens code review in the active tab on the repository at `path`, against `base`.
+    fn swarm_review(&mut self, path: std::path::PathBuf, base: String, ctx: &mut ViewContext<Self>) {
+        let repo = LocalOrRemotePath::Local(path.canonicalize().unwrap_or(path));
+        let model = self
+            .working_directories_model
+            .update(ctx, |model, ctx| model.get_or_create_diff_state_model(repo.clone(), None, ctx));
+        let Some(model) = model else {
+            self.swarm_alert("Nothing to review", "That folder isn't a git repository any more.", ctx);
+            return;
+        };
+        // Always against the local branch: "main" as a mode of its own is the one on origin.
+        model.update(ctx, |model, ctx| model.set_diff_mode(DiffMode::OtherBranch(base), false, true, None, ctx));
+        let context = CodeReviewPaneContext { repo_path: Some(repo), diff_state_model: model };
+        let pane_group = self.active_tab_pane_group().clone();
+        self.open_right_panel(&context, &pane_group, CodeReviewPaneEntrypoint::RightPanel, None, ctx);
     }
 
     /// View → Agent Board. A board that a script of the user's shows is only shown or hidden.
