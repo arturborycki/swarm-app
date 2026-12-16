@@ -176,6 +176,8 @@ pub enum WorkspaceAction {
     SwarmRunLuaLink { name: String, args: String },
     /// swarm-term: show or hide the panels scripts draw (`swarm.panel`).
     SwarmTogglePanels,
+    /// swarm-term: show or hide the panel of coding agents (`swarm.agent.board()`).
+    SwarmToggleAgentBoard,
     /// swarm-term: load init.lua again.
     SwarmReloadLuaConfig,
     /// swarm-term: open init.lua in an editor, making it first if there is none.
@@ -1263,6 +1265,7 @@ impl WorkspaceAction {
             | SwarmRunLuaAction(_)
             | SwarmRunLuaLink { .. }
             | SwarmTogglePanels
+            | SwarmToggleAgentBoard
             | SwarmReloadLuaConfig
             | SwarmOpenLuaConfig
             | SwarmCopyDebugInfo

@@ -302,8 +302,8 @@ pub fn open_file_path_in_external_editor(
     open_file_path_with_editor(line_column_number, full_path, editor, ctx);
 }
 
-/// swarm-term: opens a text file in the editor chosen in Settings, or one that edits it (not a
-/// terminal that would run it). Returns whether something opened.
+/// swarm-term: opens a text file in the external editor chosen in Settings, or another app that
+/// edits it (not a terminal that would run it). Returns whether one opened.
 pub fn open_text_file_to_edit(path: &Path, ctx: &mut AppContext) -> bool {
     if let EditorChoice::ExternalEditor(editor) = *EditorSettings::as_ref(ctx).open_file_editor {
         open_file_path_with_editor(None, path.to_path_buf(), Some(editor), ctx);

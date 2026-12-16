@@ -484,6 +484,17 @@ fn make_new_view_menu(ctx: &AppContext) -> Menu {
             WorkspaceAction::SwarmToggleActivity,
             Some("cmd-."),
         ));
+        #[cfg(unix)]
+        items.push(MenuItem::Custom(CustomMenuItem::new(
+            "Agent Board",
+            |ctx| ctx.dispatch_global_action("root_view:workspace_action", &WorkspaceAction::SwarmToggleAgentBoard),
+            |_props, ctx| MenuItemPropertyChanges {
+                disabled: Some(WindowManager::handle(ctx).as_ref(ctx).active_window().is_none()),
+                checked: Some(crate::swarm::board::is_on() || crate::swarm::panels::has(crate::swarm::board::PANEL)),
+                ..Default::default()
+            },
+            None,
+        )));
         items.push(swarm_workspace_item_with_key(
             "Filter Sessions…",
             WorkspaceAction::SwarmFocusSessionFilter,

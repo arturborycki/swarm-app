@@ -127,6 +127,16 @@ pub fn any() -> bool {
     PANELS.lock().is_ok_and(|p| !p.is_empty())
 }
 
+/// Whether a script on this Mac shows the panel `name`.
+pub fn has(name: &str) -> bool {
+    PANELS.lock().is_ok_and(|p| p.keys().any(|(host, n)| host.is_none() && n == name))
+}
+
+/// Whether this Mac's panel `name` is the only one.
+pub fn only(name: &str) -> bool {
+    has(name) && PANELS.lock().is_ok_and(|p| p.len() == 1)
+}
+
 #[derive(Debug, Clone)]
 pub enum PanelsAction {
     Click { host: Host, panel: String, item: String, button: Option<String>, session: Option<String> },
