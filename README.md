@@ -2,7 +2,7 @@
 
 The source of the **Swarm** app: a macOS terminal whose tabs are persistent
 sessions owned by a background daemon, on your Mac or on servers over SSH.
-Download and docs: [swarm-term.com](https://swarm-term.com).
+Download, demo and docs: [swarm-term.com](https://swarm-term.com).
 
 This repository is a fork of [Warp](https://github.com/warpdotdev/warp)'s
 open-source terminal. Swarm reuses Warp's terminal model, blocks, input editor
