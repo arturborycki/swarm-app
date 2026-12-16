@@ -638,6 +638,8 @@ pub struct AppContext {
     /// they win over a focused child's own bindings (swarm-term's prefix keys over the input
     /// editor's).
     priority_matcher: Matcher,
+    /// swarm-term: while set, keys that no priority binding takes are dropped, except these.
+    swallow_unbound_keys: Option<Vec<Keystroke>>,
     /// The responder chain a priority key sequence was started in: a key from anywhere else
     /// (focus moved) drops it, so a prefix pressed in one pane can't act later in another.
     priority_pending_chain: Option<Vec<EntityId>>,
@@ -815,6 +817,7 @@ impl AppContext {
             rendering_config: Default::default(),
             keystroke_matcher: Default::default(),
             priority_matcher: Default::default(),
+            swallow_unbound_keys: None,
             priority_pending_chain: None,
             disabled_key_bindings_windows: Default::default(),
             next_task_id: 0,
@@ -1821,7 +1824,10 @@ impl AppContext {
 
     /// Registers bindings that are matched before all others: a view's priority binding wins
     /// over the bindings of the views inside it, such as a text field it holds.
-    pub fn register_priority_bindings<T: IntoIterator<Item = FixedBinding>>(&mut self, bindings: T) {
+    pub fn register_priority_bindings<T: IntoIterator<Item = FixedBinding>>(
+        &mut self,
+        bindings: T,
+    ) {
         self.priority_matcher.register_fixed_bindings(bindings);
     }
 
@@ -1909,6 +1915,29 @@ impl AppContext {
     /// order they were added.
     pub fn get_key_bindings(&self) -> impl Iterator<Item = BindingLens<'_>> {
         self.keystroke_matcher.get_bindings()
+    }
+
+    /// swarm-term: drops every key that no priority binding takes, except those in `except`
+    /// (an exclusive key mode); `None` lets keys through again.
+    pub fn set_swallow_unbound_keys(&mut self, except: Option<Vec<Keystroke>>) {
+        self.swallow_unbound_keys = except;
+    }
+
+    fn swallows(&self, keystroke: &Keystroke) -> bool {
+        self.swallow_unbound_keys
+            .as_ref()
+            .is_some_and(|except| !except.contains(keystroke))
+    }
+
+    /// swarm-term: whether the priority bindings (such as keys from init.lua) want
+    /// `keystroke`: one starts with it, or a key sequence of theirs is under way. macOS offers
+    /// keys with cmd to the menus first, and only keys the app claims reach the views.
+    pub fn has_priority_binding_starting_with(&self, keystroke: &Keystroke) -> bool {
+        self.priority_pending_chain.is_some()
+            || self.swallows(keystroke)
+            || self.priority_matcher.get_bindings().any(|binding| {
+            matches!(binding.trigger, Trigger::Keystrokes(keys) if keys.first() == Some(keystroke))
+        })
     }
 
     /// Returns the first registered binding with the given name, if one exists.
@@ -2231,7 +2260,10 @@ impl AppContext {
             None => false,
         };
         for (i, ctx) in context_chain.iter().enumerate().rev() {
-            match self.priority_matcher.push_keystroke(keystroke.clone(), responder_chain[i], ctx) {
+            match self
+                .priority_matcher
+                .push_keystroke(keystroke.clone(), responder_chain[i], ctx)
+            {
                 MatchResult::None => {}
                 // The start of a key sequence: held until the next key decides it.
                 MatchResult::Pending => {
@@ -2239,7 +2271,12 @@ impl AppContext {
                     return Ok(true);
                 }
                 MatchResult::Action(action) => {
-                    if self.dispatch_typed_action(window_id, &responder_chain[0..=i], action.as_ref(), log::Level::Info) {
+                    if self.dispatch_typed_action(
+                        window_id,
+                        &responder_chain[0..=i],
+                        action.as_ref(),
+                        log::Level::Info,
+                    ) {
                         return Ok(true);
                     }
                 }
@@ -2249,6 +2286,9 @@ impl AppContext {
         // tmux does, rather than typed into whatever has focus.
         if after_prefix {
             self.priority_matcher.clear_pending();
+            return Ok(true);
+        }
+        if self.swallows(keystroke) {
             return Ok(true);
         }
         let mut pending = false;

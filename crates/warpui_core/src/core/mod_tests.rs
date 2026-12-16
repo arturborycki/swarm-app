@@ -1750,8 +1750,20 @@ fn test_priority_bindings_win_over_inner_views() -> Result<()> {
             )]);
         });
 
+        // macOS asks this before it lets a key with cmd past the menus.
+        app.read(|ctx| -> Result<()> {
+            assert!(ctx.has_priority_binding_starting_with(&Keystroke::parse("ctrl-b")?));
+            assert!(!ctx.has_priority_binding_starting_with(&Keystroke::parse("c")?));
+            Ok(())
+        })?;
+
         // The sequence's first key is held, not given to the inner view.
         assert!(app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("ctrl-b")?, false)?);
+        // While it's held, every key belongs to the sequence.
+        app.read(|ctx| -> Result<()> {
+            assert!(ctx.has_priority_binding_starting_with(&Keystroke::parse("c")?));
+            Ok(())
+        })?;
         assert!(app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("c")?, false)?);
         assert_eq!(outer.read(&app, |v, _| v.handled.clone()), ["outer ctrl-b c"]);
         assert!(inner.read(&app, |v, _| v.handled.is_empty()));
@@ -1771,6 +1783,35 @@ fn test_priority_bindings_win_over_inner_views() -> Result<()> {
         app.dispatch_keystroke(window_id, &[elsewhere.id()], &Keystroke::parse("y")?, false)?;
         app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("c")?, false)?;
         assert_eq!(outer.read(&app, |v, _| v.handled.clone()), ["outer ctrl-b c"]);
+
+        // An exclusive mode: keys nothing in it takes are dropped, cmd ones too, except
+        // the ones let through; the mode's own keys still work.
+        let cmd_q = Keystroke::parse("cmd-q")?;
+        app.update(|ctx| {
+            ctx.register_fixed_bindings(vec![keymap::FixedBinding::new(
+                "cmd-k",
+                Action("inner cmd-k".into()),
+                id!("inner"),
+            )]);
+            ctx.set_swallow_unbound_keys(Some(vec![cmd_q.clone()]));
+        });
+        app.read(|ctx| -> Result<()> {
+            assert!(ctx.has_priority_binding_starting_with(&Keystroke::parse("cmd-k")?));
+            assert!(!ctx.has_priority_binding_starting_with(&cmd_q));
+            Ok(())
+        })?;
+        assert!(app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("x")?, false)?);
+        assert!(app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("cmd-k")?, false)?);
+        assert_eq!(inner.read(&app, |v, _| v.handled.clone()), ["inner x"]);
+        app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("ctrl-b")?, false)?;
+        app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("c")?, false)?;
+        assert_eq!(
+            outer.read(&app, |v, _| v.handled.clone()),
+            ["outer ctrl-b c", "outer ctrl-b c"]
+        );
+        app.update(|ctx| ctx.set_swallow_unbound_keys(None));
+        app.dispatch_keystroke(window_id, &chain, &Keystroke::parse("cmd-k")?, false)?;
+        assert_eq!(inner.read(&app, |v, _| v.handled.clone()), ["inner x", "inner cmd-k"]);
         Ok(())
     })
 }

@@ -18,6 +18,7 @@ use warp_terminal::local_tty::daemon::DaemonSession;
 
 type Host = Option<String>;
 use crate::terminal::view::TerminalAction;
+use crate::view_components::DismissibleToast;
 use crate::workspace::WorkspaceAction;
 
 /// How often init.lua (and the files beside it) is checked for changes.
@@ -28,6 +29,12 @@ const BINDING_GROUP: &str = "swarm_lua";
 
 /// A load is running: windows don't start a second one.
 static LOADING: AtomicBool = AtomicBool::new(false);
+
+/// The toast that shows the active mode.
+const MODE_TOAST: &str = "swarm_lua_mode";
+
+/// The mode the toast shows now (one toast for all windows' modes, which are shared).
+static SHOWN_MODE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Keys an exclusive mode swallows when it doesn't bind them.
 const EXCLUSIVE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./`";
@@ -371,8 +378,17 @@ impl Workspace {
                 modified,
             });
         }
+        self.swarm_sync_mode(ctx);
         ctx.notify();
         self.swarm_report_keymap(bound, problems.len());
+        log::info!(
+            "swarm: loaded {}: {bound} key binding{}, {actions} action{}, {} problem{}",
+            path.display(),
+            plural(bound),
+            plural(actions),
+            problems.len(),
+            plural(problems.len())
+        );
 
         if !problems.is_empty() {
             let shown: Vec<&String> = problems.iter().take(8).collect();
@@ -421,9 +437,47 @@ impl Workspace {
         if leaves_once {
             if let Some(mode) = mode {
                 lua_config::after_key_in(&mode);
+                self.swarm_sync_mode(ctx);
             }
         }
         ctx.notify();
+    }
+
+    /// Shows the active mode, and makes an exclusive one take every key it doesn't bind,
+    /// the app's own shortcuts included (except quitting).
+    fn swarm_sync_mode(&mut self, ctx: &mut ViewContext<Self>) {
+        let mode = lua_config::current_mode();
+        let swallow = match &mode {
+            Some((_, true)) => Some(
+                lua_config::EXCLUSIVE_LETS_THROUGH
+                    .iter()
+                    .filter_map(|k| Keystroke::parse(k).ok())
+                    .collect(),
+            ),
+            _ => None,
+        };
+        ctx.set_swallow_unbound_keys(swallow);
+
+        let name = mode.map(|(name, _)| name);
+        let Ok(mut shown) = SHOWN_MODE.lock() else {
+            return;
+        };
+        if *shown == name {
+            return;
+        }
+        *shown = name.clone();
+        drop(shown);
+        log::info!("swarm: key mode {}", name.as_deref().unwrap_or("(none)"));
+        self.toast_stack.update(ctx, |toasts, ctx| {
+            toasts.dismiss_older_toasts(MODE_TOAST, ctx);
+            if let Some(name) = name {
+                toasts.add_persistent_toast(
+                    DismissibleToast::default(format!("{name} mode · Esc leaves it"))
+                        .with_object_id(MODE_TOAST.to_string()),
+                    ctx,
+                );
+            }
+        });
     }
 
     /// Does what a key (or a script's request) names, on view `focused`.
@@ -435,9 +489,18 @@ impl Workspace {
                     ctx.dispatch_shared_action_deferred(window, focused, action);
                 }
             }
-            Target::ModeEnter { name, once } => lua_config::enter_mode(&name, once),
-            Target::ModeExit => lua_config::exit_mode(false),
-            Target::ModeExitAll => lua_config::exit_mode(true),
+            Target::ModeEnter { name, once } => {
+                lua_config::enter_mode(&name, once);
+                self.swarm_sync_mode(ctx);
+            }
+            Target::ModeExit => {
+                lua_config::exit_mode(false);
+                self.swarm_sync_mode(ctx);
+            }
+            Target::ModeExitAll => {
+                lua_config::exit_mode(true);
+                self.swarm_sync_mode(ctx);
+            }
             Target::SendBytes(bytes) => {
                 ctx.dispatch_shared_action_deferred(
                     window,

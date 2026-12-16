@@ -428,7 +428,7 @@ pub(crate) extern "C-unwind" fn warp_app_has_binding_for_keystroke(
             } else {
                 false
             }
-        })
+        }) || ctx.has_priority_binding_starting_with(&keystroke)
     });
 
     if has_binding { YES } else { NO }
@@ -446,16 +446,19 @@ pub(crate) extern "C-unwind" fn warp_app_has_custom_action_for_keystroke(
         return NO;
     };
     let has_binding = app.callbacks.with_mutable_app_context(|ctx| {
-        ctx.custom_action_bindings()
-            .any(|binding| match binding.trigger {
-                Trigger::Keystrokes(keystrokes) => {
-                    keystrokes.len() == 1 && keystrokes[0] == keystroke
-                }
-                Trigger::Custom(tag) => ctx
-                    .default_keystroke_trigger_for_custom_action(*tag)
-                    .is_some_and(|k| k == keystroke),
-                _ => false,
-            })
+        // A priority binding (init.lua) takes the key from the menu item that has it.
+        !ctx.has_priority_binding_starting_with(&keystroke)
+            && ctx
+                .custom_action_bindings()
+                .any(|binding| match binding.trigger {
+                    Trigger::Keystrokes(keystrokes) => {
+                        keystrokes.len() == 1 && keystrokes[0] == keystroke
+                    }
+                    Trigger::Custom(tag) => ctx
+                        .default_keystroke_trigger_for_custom_action(*tag)
+                        .is_some_and(|k| k == keystroke),
+                    _ => false,
+                })
     });
 
     if has_binding { YES } else { NO }

@@ -738,6 +738,20 @@ pub fn context_flags() -> Vec<&'static str> {
     out
 }
 
+/// The innermost active mode, and whether it is exclusive.
+pub fn current_mode() -> Option<(String, bool)> {
+    let (name, _) = MODES.lock().ok()?.last()?.clone();
+    let exclusive = CURRENT
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(|l| l.exclusive.contains(&name)))
+        .unwrap_or(false);
+    Some((name, exclusive))
+}
+
+/// Keys an exclusive mode still lets through to the app.
+pub const EXCLUSIVE_LETS_THROUGH: &[&str] = &["cmd-q"];
+
 pub fn enter_mode(name: &str, once: bool) {
     if let Ok(mut m) = MODES.lock() {
         m.push((name.to_string(), once));
