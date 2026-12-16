@@ -411,14 +411,17 @@ pub fn keystroke_variants(key: &str) -> Result<Vec<String>, String> {
         other => return Err(format!("unknown key {other}")),
     };
     if !shift {
+        // Without shift a letter is lowercase (`cmd-Y` would never match).
+        let base = if base.chars().count() == 1 { base.to_ascii_lowercase() } else { base };
         return Ok(vec![format!("{mods}{base}")]);
     }
     let mut out = Vec::new();
     let ch = base.chars().next().filter(|_| base.chars().count() == 1);
     match ch {
-        Some(c) if c.is_ascii_lowercase() => {
+        // Shift with a letter only ever arrives uppercase (the keymap refuses
+        // `shift-y`, and panics on it in debug builds).
+        Some(c) if c.is_ascii_alphabetic() => {
             out.push(format!("shift-{mods}{}", c.to_ascii_uppercase()));
-            out.push(format!("shift-{mods}{c}"));
         }
         Some(c) => {
             if let Some(shifted) = us_shifted(c) {

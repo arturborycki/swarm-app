@@ -10,16 +10,25 @@ fn keys_become_keymap_keystrokes() {
     );
     assert_eq!(
         keystroke_variants("shift+cmd+d").unwrap(),
-        vec!["shift-cmd-D", "shift-cmd-d"]
+        vec!["shift-cmd-D"]
     );
+    assert_eq!(keystroke_variants("cmd+D").unwrap(), vec!["cmd-d"]);
     assert_eq!(
         keystroke_variants("shift+5").unwrap(),
         vec!["shift-%", "%", "shift-5"]
     );
     assert_eq!(keystroke_variants("ctrl+[KeyA]").unwrap(), vec!["ctrl-a"]);
     assert!(keystroke_variants("f24").is_err());
-    for v in keystroke_variants("shift+cmd+=").unwrap() {
-        warpui::keymap::Keystroke::parse(&v).unwrap();
+    // Every spelling must be one the keymap accepts (it panics on some in debug builds).
+    for key in ["shift+cmd+=", "shift+cmd+y", "shift+ctrl+alt+a", "shift+5", "shift+tab", "cmd+D", "ctrl+[KeyA]"] {
+        for v in keystroke_variants(key).unwrap() {
+            warpui::keymap::Keystroke::parse(&v).unwrap();
+        }
+    }
+    for v in sequence_variants(&["shift+cmd+e".into(), "shift+x".into()]).unwrap() {
+        for k in v.split(' ') {
+            warpui::keymap::Keystroke::parse(k).unwrap();
+        }
     }
 }
 
