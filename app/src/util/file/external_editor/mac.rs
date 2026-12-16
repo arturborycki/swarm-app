@@ -370,17 +370,14 @@ fn is_warp_bundle(bundle_id: &str) -> bool {
 }
 
 /// swarm-term: opens a text file to edit it. macOS's app for the file may be a terminal (Warp
-/// takes `.lua` files, to run them), so those are passed over: for another app that can open it,
-/// or TextEdit. Returns whether something opened.
+/// takes `.lua` files, to run them), so those are passed over for another app that can open it.
+/// Returns whether one did.
 pub fn open_text_file(path: &Path, ctx: &mut AppContext) -> bool {
     let able = apps_to_open_path(path);
     let bundle = default_app_to_open_path(path).into_iter().chain(able).find(|id| !is_terminal_bundle(id));
-    if let Some(bundle) = bundle {
-        if Editor::new_from_identifier(&bundle).is_some_and(|editor| editor.open(None, path, ctx)) || open_with_bundle(&bundle, path) {
-            return true;
-        }
-    }
-    open_with_bundle("com.apple.TextEdit", path)
+    bundle.is_some_and(|bundle| {
+        Editor::new_from_identifier(&bundle).is_some_and(|editor| editor.open(None, path, ctx)) || open_with_bundle(&bundle, path)
+    })
 }
 
 fn is_terminal_bundle(bundle_id: &str) -> bool {

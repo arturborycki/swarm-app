@@ -6,6 +6,8 @@
 //! here so the diff against upstream stays easy to find.
 
 #[cfg(unix)]
+pub mod board;
+#[cfg(unix)]
 pub mod connect;
 
 /// The focused pane's session (its Warp session id and name) for Go to Anything's "Rename pane

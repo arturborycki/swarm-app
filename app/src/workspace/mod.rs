@@ -980,6 +980,9 @@ pub fn init(app: &mut AppContext) {
         EditableBinding::new("swarm:connect_host", "Connect to host…", WorkspaceAction::SwarmShowConnect)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),
+        EditableBinding::new("swarm:toggle_agent_board", "Show or hide the agent board", WorkspaceAction::SwarmToggleAgentBoard)
+            .with_group(bindings::BindingGroup::Settings.as_str())
+            .with_context_predicate(id!("Workspace")),
         EditableBinding::new("swarm:toggle_panels", "Show or hide script panels", WorkspaceAction::SwarmTogglePanels)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),

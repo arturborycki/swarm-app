@@ -12,13 +12,17 @@ use warpui::{SingletonEntity, ViewContext};
 
 use super::Workspace;
 use super::swarm_tools::swarmctl_command;
+use crate::code::editor_management::CodeSource;
 use crate::swarm::lua_config::{self, AppRequest, Config, Loaded, Target};
-use crate::swarm::{notify, panels};
+use crate::swarm::{board, notify, panels};
 use crate::swarm::sessions::SwarmSessions;
 use warp_terminal::local_tty::daemon::DaemonSession;
 
 type Host = Option<String>;
 use crate::terminal::view::TerminalAction;
+use crate::util::file::external_editor::settings::EditorChoice;
+use crate::util::file::external_editor::{EditorSettings, open_text_file_to_edit};
+use crate::util::openable_file_type::{FileTarget, resolve_file_target};
 use crate::view_components::DismissibleToast;
 use crate::workspace::WorkspaceAction;
 
@@ -59,6 +63,7 @@ impl Workspace {
     pub(super) fn schedule_swarm_lua_poll(&mut self, ctx: &mut ViewContext<Self>) {
         self.swarm_reload_lua_config(false, ctx);
         self.swarm_show_held_notifications(ctx);
+        board::keep_up(|| swarmctl_command(None));
         if panels::prune() {
             ctx.notify();
         }
@@ -77,9 +82,18 @@ impl Workspace {
             self.swarm_alert("Couldn't make init.lua", format!("{}: {e}", path.display()), ctx);
             return;
         }
-        if !crate::util::file::external_editor::open_text_file_to_edit(&path, ctx) {
-            self.swarm_alert("Couldn't open init.lua", format!("Open it in an editor yourself: {}", path.display()), ctx);
-        }
+        // Swarm's own editor or $EDITOR if that's the choice in Settings, and Swarm's when
+        // there is no other.
+        let choice = *EditorSettings::as_ref(ctx).open_file_editor;
+        let target = if matches!(choice, EditorChoice::Warp | EditorChoice::EnvEditor) {
+            resolve_file_target(&path, EditorSettings::as_ref(ctx), None)
+        } else if open_text_file_to_edit(&path, ctx) {
+            return;
+        } else {
+            FileTarget::CodeEditor(*EditorSettings::as_ref(ctx).open_file_layout)
+        };
+        let source = CodeSource::Link { path: path.clone(), range_start: None, range_end: None };
+        self.open_file_with_target(path, target, None, source, ctx);
     }
 
     /// Loads init.lua again if it changed since the last load, or always with `force`
@@ -816,9 +830,29 @@ impl Workspace {
         }
     }
 
+    /// View → Agent Board. A board that a script of the user's shows is only shown or hidden.
+    pub(super) fn swarm_toggle_agent_board(&mut self, ctx: &mut ViewContext<Self>) {
+        match (board::is_on(), panels::has(board::PANEL)) {
+            // It's in the column already, which is hidden in this window.
+            (_, true) if !self.show_swarm_panels => self.show_swarm_panels = true,
+            (true, _) => {
+                board::turn_off();
+                panels::set(None, board::PANEL.to_string(), None);
+                self.show_swarm_panels &= panels::any();
+            }
+            (false, true) => self.show_swarm_panels = false,
+            (false, false) => {
+                board::turn_on(|| swarmctl_command(None));
+                self.show_swarm_panels = true;
+            }
+        }
+        self.swarm_panels.update(ctx, |_, ctx| ctx.notify());
+        ctx.notify();
+    }
+
     pub(super) fn swarm_toggle_panels(&mut self, ctx: &mut ViewContext<Self>) {
         if !panels::any() {
-            self.swarm_alert("No script panels", "A script shows one with swarm.panel; swarm.agent.board() lists the agents that are running.", ctx);
+            self.swarm_alert("No script panels", "A script shows one with swarm.panel; View → Agent Board lists the agents that are running.", ctx);
             return;
         }
         self.show_swarm_panels = !self.show_swarm_panels;
@@ -829,6 +863,10 @@ impl Workspace {
         let view = ctx.add_typed_action_view(panels::PanelsView::new);
         ctx.subscribe_to_view(&view, |me, _, event, ctx| match event {
             panels::PanelsEvent::Hide => {
+                // Nothing else is in the column: hiding it turns the board off.
+                if board::is_on() && panels::only(board::PANEL) {
+                    board::turn_off();
+                }
                 me.show_swarm_panels = false;
                 ctx.notify();
             }
