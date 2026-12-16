@@ -983,6 +983,9 @@ pub fn init(app: &mut AppContext) {
         EditableBinding::new("swarm:toggle_panels", "Show or hide script panels", WorkspaceAction::SwarmTogglePanels)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),
+        EditableBinding::new("swarm:open_config", "Open configuration (init.lua)", WorkspaceAction::SwarmOpenLuaConfig)
+            .with_group(bindings::BindingGroup::Settings.as_str())
+            .with_context_predicate(id!("Workspace")),
         EditableBinding::new("swarm:reload_config", "Reload configuration (init.lua)", WorkspaceAction::SwarmReloadLuaConfig)
             .with_group(bindings::BindingGroup::Settings.as_str())
             .with_context_predicate(id!("Workspace")),

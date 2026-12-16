@@ -369,6 +369,34 @@ fn is_warp_bundle(bundle_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// swarm-term: opens a text file to edit it. macOS's app for the file may be a terminal (Warp
+/// takes `.lua` files, to run them), so those are passed over: for another app that can open it,
+/// or TextEdit. Returns whether something opened.
+pub fn open_text_file(path: &Path, ctx: &mut AppContext) -> bool {
+    let able = apps_to_open_path(path);
+    let bundle = default_app_to_open_path(path).into_iter().chain(able).find(|id| !is_terminal_bundle(id));
+    if let Some(bundle) = bundle {
+        if Editor::new_from_identifier(&bundle).is_some_and(|editor| editor.open(None, path, ctx)) || open_with_bundle(&bundle, path) {
+            return true;
+        }
+    }
+    open_with_bundle("com.apple.TextEdit", path)
+}
+
+fn is_terminal_bundle(bundle_id: &str) -> bool {
+    const TERMINALS: &[&str] = &["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "com.github.wez.wezterm", "net.kovidgoyal.kitty"];
+    is_warp_bundle(bundle_id) || bundle_id.starts_with("dev.swarm.") || TERMINALS.contains(&bundle_id)
+}
+
+/// The bundle identifiers of every app that can open the file.
+fn apps_to_open_path(file_path: &Path) -> Vec<String> {
+    autoreleasepool(|_| {
+        let file_url = NSURL::fileURLWithPath(&NSString::from_str(&file_path.to_string_lossy()));
+        let urls = NSWorkspace::sharedWorkspace().URLsForApplicationsToOpenURL(&file_url);
+        urls.iter().filter_map(|url| Some(NSBundle::bundleWithURL(&url)?.bundleIdentifier()?.to_string())).collect()
+    })
+}
+
 fn open_with_bundle(bundle_id: &str, path: &Path) -> bool {
     // Wait for `open` to exit; a non-zero status needs to bubble up so
     // the caller's ctx.open_file_path fallback still runs.

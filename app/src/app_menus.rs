@@ -1322,6 +1322,12 @@ fn make_swarm_app_menu(ctx: &AppContext) -> Menu {
         updateable_custom_item_without_checkmark(CustomAction::ShowSettings, ctx),
         updateable_custom_item_without_checkmark(CustomAction::ConfigureKeybindings, ctx),
         updateable_custom_item_without_checkmark(CustomAction::ShowAppearance, ctx),
+        MenuItem::Custom(CustomMenuItem::new(
+            "Open Configuration (init.lua)",
+            |ctx| ctx.dispatch_global_action("root_view:swarm_show", &Some(WorkspaceAction::SwarmOpenLuaConfig)),
+            no_updates,
+            None,
+        )),
         MenuItem::Separator,
     ];
     #[cfg(target_os = "macos")]

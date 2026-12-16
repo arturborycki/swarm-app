@@ -6,7 +6,7 @@ pub mod settings;
 #[cfg(target_os = "windows")]
 mod windows;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use settings::EditorChoice;
@@ -300,6 +300,23 @@ pub fn open_file_path_in_external_editor(
         _ => None,
     };
     open_file_path_with_editor(line_column_number, full_path, editor, ctx);
+}
+
+/// swarm-term: opens a text file in the editor chosen in Settings, or one that edits it (not a
+/// terminal that would run it). Returns whether something opened.
+pub fn open_text_file_to_edit(path: &Path, ctx: &mut AppContext) -> bool {
+    if let EditorChoice::ExternalEditor(editor) = *EditorSettings::as_ref(ctx).open_file_editor {
+        open_file_path_with_editor(None, path.to_path_buf(), Some(editor), ctx);
+        return true;
+    }
+    cfg_if::cfg_if! {
+        if #[cfg(target_os = "macos")] {
+            mac::open_text_file(path, ctx)
+        } else {
+            open_file_path_with_editor(None, path.to_path_buf(), None, ctx);
+            true
+        }
+    }
 }
 
 pub fn open_file_path_with_editor(
