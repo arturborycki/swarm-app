@@ -27534,6 +27534,30 @@ impl TerminalView {
         warp_terminal::local_tty::daemon::send_app_event(host, "focus", Some(session.id.clone()), fields);
     }
 
+    /// swarm-term: a key a script presses (`pane.send_key`) while the shell waits at its prompt,
+    /// where keys go to the input rather than to the shell.
+    fn swarm_key_at_prompt(&mut self, bytes: &[u8], ctx: &mut ViewContext<Self>) {
+        let editor = self.input.as_ref(ctx).editor().clone();
+        match bytes {
+            b"\r" => self.input.update(ctx, |input, ctx| input.input_enter(ctx)),
+            b"\x03" => editor.update(ctx, |editor, ctx| editor.clear_buffer(ctx)),
+            b"\x7f" => editor.update(ctx, |editor, ctx| editor.backspace(ctx)),
+            b"\x1b[3~" => editor.update(ctx, |editor, ctx| editor.delete(ctx)),
+            b"\x02" | b"\x1b[D" => editor.update(ctx, |editor, ctx| editor.move_left(false, ctx)),
+            b"\x06" | b"\x1b[C" => editor.update(ctx, |editor, ctx| editor.move_right(false, ctx)),
+            b"\x01" | b"\x1b[H" => editor.update(ctx, |editor, ctx| editor.move_to_line_start(ctx)),
+            b"\x05" | b"\x1b[F" => editor.update(ctx, |editor, ctx| editor.move_to_line_end(ctx)),
+            _ => match std::str::from_utf8(bytes) {
+                Ok(text) if !text.is_empty() && !text.contains(char::is_control) => {
+                    self.input.update(ctx, |input, ctx| {
+                        input.system_insert(text, ctx);
+                    });
+                }
+                _ => log::info!("swarm: pane.send_key: {bytes:?} does nothing at a prompt"),
+            },
+        }
+    }
+
     /// swarm-term: the host this view's daemon session runs on, if it isn't this Mac.
     #[cfg(unix)]
     fn swarm_remote_host(&self, ctx: &AppContext) -> Option<String> {
@@ -28817,12 +28841,8 @@ impl TypedActionView for TerminalView {
             SwarmSendBytes(bytes) => {
                 if self.is_long_running() {
                     self.write_to_pty(bytes.clone(), ctx);
-                } else if let [byte @ (0x01 | 0x02)] = bytes.as_slice() {
-                    let editor = self.input.as_ref(ctx).editor().clone();
-                    editor.update(ctx, |editor, ctx| match byte {
-                        0x01 => editor.move_to_line_start(ctx),
-                        _ => editor.move_left(false, ctx),
-                    });
+                } else {
+                    self.swarm_key_at_prompt(bytes, ctx);
                 }
             }
             SwarmSendPrefix(byte) => {
