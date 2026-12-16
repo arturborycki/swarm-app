@@ -11,6 +11,8 @@ use warpui::platform::SaveFilePickerConfiguration;
 use warpui::{SingletonEntity, ViewContext};
 
 use super::Workspace;
+use crate::swarm::board;
+use crate::swarm::new_agent::{self, SwarmNewAgent, SwarmNewAgentEvent};
 use crate::swarm::sessions::SwarmSessions;
 
 /// Recordings in progress, by daemon session id: the `swarmctl record`
@@ -51,6 +53,65 @@ impl Workspace {
         let id = view.as_ref(ctx).active_block_session_id()?.as_u64();
         let (host, session) = SwarmSessions::as_ref(ctx).session_for(id)?;
         Some((host, session.clone()))
+    }
+
+    /// File → New Agent…: the sheet, for the focused session's folder.
+    pub(super) fn swarm_toggle_new_agent(&mut self, ctx: &mut ViewContext<Self>) {
+        self.show_swarm_new_agent = !self.show_swarm_new_agent;
+        if self.show_swarm_new_agent {
+            let folder = match self.swarm_focused_session(ctx) {
+                Some((None, session)) => session.cwd,
+                _ => None,
+            };
+            let folder = folder.or_else(|| std::env::var("HOME").ok());
+            self.swarm_new_agent.update(ctx, |sheet, ctx| sheet.open(folder, ctx));
+        } else {
+            self.focus_active_tab(ctx);
+        }
+        ctx.notify();
+    }
+
+    pub(super) fn build_swarm_new_agent(ctx: &mut ViewContext<Self>) -> warpui::ViewHandle<SwarmNewAgent> {
+        let sheet = ctx.add_typed_action_view(SwarmNewAgent::new);
+        ctx.subscribe_to_view(&sheet, |me, _, event, ctx| match event {
+            SwarmNewAgentEvent::Close => {
+                if me.show_swarm_new_agent {
+                    me.swarm_toggle_new_agent(ctx);
+                }
+            }
+            SwarmNewAgentEvent::Start(request) => me.swarm_start_agent(request, ctx),
+        });
+        sheet
+    }
+
+    /// Runs `swarmctl agent` for the sheet, which stays until it worked.
+    fn swarm_start_agent(&mut self, request: &new_agent::Request, ctx: &mut ViewContext<Self>) {
+        let (Some(mut command), Some(daemons)) = (swarmctl_command(None), daemon::daemons()) else {
+            let why = "This copy of Swarm has no swarmctl.".to_string();
+            self.swarm_new_agent.update(ctx, |sheet, ctx| sheet.failed(why, ctx));
+            return;
+        };
+        // From its folder, so the project's own .swarm.lua applies.
+        command.args(request.args()).current_dir(&request.folder).env("SWARM_APP_ID", daemon::app_id()).env_remove("SWARM_SESSION_ID");
+        let rx = daemons.run(async move { tokio::process::Command::from(command).stdin(std::process::Stdio::null()).output().await });
+        let _ = ctx.spawn(async move { rx.recv().await }, |me, result, ctx| {
+            let why = match result {
+                Ok(Ok(output)) if output.status.success() => {
+                    me.show_swarm_new_agent = false;
+                    // Where it says when it needs the user, and what it did.
+                    if !board::is_on() {
+                        board::turn_on(|| swarmctl_command(None));
+                        me.show_swarm_panels = true;
+                    }
+                    ctx.notify();
+                    return;
+                }
+                Ok(Ok(output)) => String::from_utf8_lossy(&output.stderr).trim().trim_start_matches("swarmctl: ").to_string(),
+                Ok(Err(e)) => e.to_string(),
+                Err(_) => return,
+            };
+            me.swarm_new_agent.update(ctx, |sheet, ctx| sheet.failed(why, ctx));
+        });
     }
 
     /// Run Again After Reboot: the focused session's last command, or off.

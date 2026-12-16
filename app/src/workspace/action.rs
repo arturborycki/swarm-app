@@ -133,6 +133,8 @@ pub enum WorkspaceAction {
     SwarmReattach(crate::swarm::ReattachTab),
     /// swarm-term: show (or hide) the connect sheet.
     SwarmShowConnect,
+    /// swarm-term: show or hide the New Agent sheet.
+    SwarmNewAgent,
     /// swarm-term: shows the session(s) of tab `tab_index` beside the active
     /// tab's, split on the side `direction`; the tab they leave closes.
     SwarmSplitWithTab {
@@ -1248,6 +1250,7 @@ impl WorkspaceAction {
             | SwarmShowPicker
             | SwarmReattach(_)
             | SwarmShowConnect
+            | SwarmNewAgent
             | SwarmConnectHost(_)
             | SwarmNewSession { .. }
             | SwarmNewSessionIn { .. }

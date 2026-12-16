@@ -1196,6 +1196,10 @@ pub struct Workspace {
     #[cfg(unix)]
     swarm_connect: ViewHandle<crate::swarm::connect::SwarmConnect>,
     show_swarm_connect: bool,
+    #[cfg(unix)]
+    swarm_new_agent: ViewHandle<crate::swarm::new_agent::SwarmNewAgent>,
+    #[cfg(unix)]
+    show_swarm_new_agent: bool,
     /// swarm-term: while a sidebar session is dragged over the open session,
     /// the session and the side it would be split onto.
     swarm_split_drop: Option<SwarmSplitDrop>,
@@ -3642,6 +3646,10 @@ impl Workspace {
             #[cfg(unix)]
             swarm_connect: Self::build_swarm_connect(ctx),
             show_swarm_connect: false,
+            #[cfg(unix)]
+            swarm_new_agent: Self::build_swarm_new_agent(ctx),
+            #[cfg(unix)]
+            show_swarm_new_agent: false,
             swarm_split_drop: None,
             is_user_menu_open: false,
             tab_bar_pinned_by_popup: false,
@@ -27939,6 +27947,10 @@ impl TypedActionView for Workspace {
                     self.show_swarm_connect(None, ctx);
                 }
             }
+            SwarmNewAgent => {
+                #[cfg(unix)]
+                self.swarm_toggle_new_agent(ctx);
+            }
             SwarmConnectHost(host) => {
                 #[cfg(unix)]
                 self.show_swarm_connect(Some(host.clone()), ctx);
@@ -29696,6 +29708,22 @@ impl View for Workspace {
                 Dismiss::new(ChildView::new(&self.swarm_connect).finish())
                     .prevent_interaction_with_other_elements()
                     .on_dismiss(|ctx, _| ctx.dispatch_typed_action(WorkspaceAction::SwarmShowConnect))
+                    .finish(),
+                OffsetPositioning::offset_from_parent(
+                    vec2f(0., 56.),
+                    ParentOffsetBounds::ParentByPosition,
+                    ParentAnchor::TopMiddle,
+                    ChildAnchor::TopMiddle,
+                ),
+            );
+        }
+
+        #[cfg(unix)]
+        if self.show_swarm_new_agent {
+            stack.add_positioned_overlay_child(
+                Dismiss::new(ChildView::new(&self.swarm_new_agent).finish())
+                    .prevent_interaction_with_other_elements()
+                    .on_dismiss(|ctx, _| ctx.dispatch_typed_action(WorkspaceAction::SwarmNewAgent))
                     .finish(),
                 OffsetPositioning::offset_from_parent(
                     vec2f(0., 56.),

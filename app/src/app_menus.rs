@@ -324,6 +324,7 @@ fn make_new_file_menu(ctx: &AppContext) -> Menu {
             MenuItem::Separator,
             // ⇧⌘K (DESIGN §9b) clears lines in the input editor and ⌃⌘K opens
             // the keyboard shortcuts; ⌃⌘H (host) is free.
+            swarm_workspace_item_with_key("New Agent…", WorkspaceAction::SwarmNewAgent, Some("ctrl-cmd-a")),
             swarm_workspace_item_with_key("Connect to Host…", WorkspaceAction::SwarmShowConnect, Some("ctrl-cmd-h")),
             MenuItem::Separator,
             swarm_workspace_item("Start Layout…", WorkspaceAction::SwarmChooseLayout),

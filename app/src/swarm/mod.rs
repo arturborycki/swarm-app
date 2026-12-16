@@ -76,6 +76,8 @@ pub mod debug_info;
 pub mod install;
 pub mod look;
 #[cfg(unix)]
+pub mod new_agent;
+#[cfg(unix)]
 pub mod notify;
 #[cfg(unix)]
 pub mod panels;
