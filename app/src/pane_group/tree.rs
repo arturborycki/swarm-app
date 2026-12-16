@@ -483,6 +483,25 @@ impl PaneData {
         self.root.pane_ids()
     }
 
+    /// The visible panes in order, each with the way it was split off the one
+    /// before it (the first one's says nothing).
+    pub fn visible_panes_with_split(&self) -> Vec<(PaneId, SplitDirection)> {
+        fn walk(node: &PaneNode, split: SplitDirection, out: &mut Vec<(PaneId, SplitDirection)>) {
+            match node {
+                PaneNode::Leaf(id) => out.push((*id, split)),
+                PaneNode::Branch(b) => {
+                    for (i, (_, n)) in b.nodes.iter().enumerate() {
+                        walk(n, if i == 0 { split } else { b.axis }, out);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root, SplitDirection::Horizontal, &mut out);
+        out.retain(|(id, _)| !self.is_pane_hidden(id));
+        out
+    }
+
     /// Get only the visible child panes in an array sorted from left to right, up to down.
     /// This filters out panes that are hidden for any reason (move, job, close, etc.).
     pub fn visible_pane_ids(&self) -> Vec<PaneId> {

@@ -225,11 +225,12 @@ impl Workspace {
         for tab in self.tabs.iter().skip(self.active_tab_index).take(1) {
             let group = tab.pane_group.as_ref(ctx);
             let mut panes = Vec::new();
-            for pane_id in group.visible_pane_ids() {
+            for (pane_id, down) in group.visible_panes_split_down() {
                 let Some(view) = group.terminal_view_from_pane_id(pane_id, ctx) else { continue };
                 let Some(id) = view.as_ref(ctx).active_block_session_id().map(|id| id.as_u64()) else { continue };
                 let Some((host, s)) = sessions.session_for(id) else { continue };
                 panes.push(SavedPane {
+                    down,
                     host,
                     name: s.name.clone(),
                     cwd: s.cwd.clone(),
@@ -279,6 +280,8 @@ fn swarm_client_check(command: &str) -> Result<(), String> {
 }
 
 struct SavedPane {
+    /// Split off downwards rather than to the right.
+    down: bool,
     host: Option<String>,
     name: Option<String>,
     cwd: Option<String>,
@@ -300,7 +303,7 @@ fn toml_string(s: &str) -> String {
 }
 
 /// A layout file for `tabs`, in `swarmctl up`'s format. A tab's panes are
-/// on its first pane's host, side by side.
+/// on its first pane's host, each split off the one before.
 fn layout_toml(tabs: &[Vec<SavedPane>]) -> String {
     let mut out = String::from("# A Swarm layout: start it with swarmctl up <name> or Swarm → Start Layout….\n");
     for panes in tabs {
@@ -325,7 +328,7 @@ fn layout_toml(tabs: &[Vec<SavedPane>]) -> String {
                 out.push_str(&format!("run = {}\n", toml_string(run)));
             }
             if i > 0 {
-                out.push_str("split = \"right\"\n");
+                out.push_str(if pane.down { "split = \"down\"\n" } else { "split = \"right\"\n" });
             }
         }
     }
@@ -340,14 +343,16 @@ mod tests {
     fn tabs_become_a_layout_file() {
         let tabs = vec![
             vec![
-                SavedPane { host: None, name: Some("web \"app\"".into()), cwd: Some("/tmp".into()), run: Some("npm run dev".into()) },
-                SavedPane { host: None, name: None, cwd: Some("/tmp".into()), run: None },
+                SavedPane { down: false, host: None, name: Some("web \"app\"".into()), cwd: Some("/tmp".into()), run: Some("npm run dev".into()) },
+                SavedPane { down: false, host: None, name: None, cwd: Some("/tmp".into()), run: None },
+                SavedPane { down: true, host: None, name: None, cwd: None, run: Some("top".into()) },
             ],
-            vec![SavedPane { host: Some("devbox".into()), name: None, cwd: None, run: None }],
+            vec![SavedPane { down: false, host: Some("devbox".into()), name: None, cwd: None, run: None }],
         ];
         let text = layout_toml(&tabs);
         assert!(text.contains("[[tab]]\nname = \"web \\\"app\\\"\"\ncwd = \"/tmp\"\nrun = \"npm run dev\"\n"), "{text}");
         assert!(text.contains("[[tab.pane]]\ncwd = \"/tmp\"\nsplit = \"right\"\n"), "{text}");
+        assert!(text.contains("[[tab.pane]]\nrun = \"top\"\nsplit = \"down\"\n"), "{text}");
         assert!(text.contains("[[tab]]\nhost = \"devbox\"\n"), "{text}");
         assert_eq!(file_name("../a/b: c"), "-a-b- c");
         assert_eq!(file_name(""), "session");

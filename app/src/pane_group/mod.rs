@@ -4246,6 +4246,12 @@ impl PaneGroup {
         self.panes.visible_pane_ids()
     }
 
+    /// The visible panes in order, and whether each was split off downwards.
+    pub fn visible_panes_split_down(&self) -> Vec<(PaneId, bool)> {
+        let split = self.panes.visible_panes_with_split();
+        split.into_iter().map(|(id, s)| (id, s == tree::SplitDirection::Vertical)).collect()
+    }
+
     pub fn original_pane_for_replacement(&self, replacement_pane_id: PaneId) -> Option<PaneId> {
         self.panes
             .original_pane_for_replacement(replacement_pane_id)

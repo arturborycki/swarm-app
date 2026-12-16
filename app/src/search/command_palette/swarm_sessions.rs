@@ -193,7 +193,10 @@ impl SyncDataSource for DataSource {
                     .map(|s| s.display_name().to_string())
                     .unwrap_or_default();
                 let (label, detail) = match &host {
-                    None => (format!("Open localhost:{}", p.port), format!("{name} · {}", p.program)),
+                    None => match crate::swarm::lua_config::port(p.port).and_then(|d| d.name) {
+                        Some(called) => (format!("Open {called}"), format!("localhost:{} · {name} · {}", p.port, p.program)),
+                        None => (format!("Open localhost:{}", p.port), format!("{name} · {}", p.program)),
+                    },
                     Some(h) => (
                         format!("Open port {} from {name}", p.port),
                         format!("{h} · {} · forwarded to localhost", p.program),

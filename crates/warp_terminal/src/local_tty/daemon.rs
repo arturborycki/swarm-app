@@ -490,6 +490,9 @@ async fn watch_app_once(daemons: &Daemons, host: Option<&str>, on_action: &impl 
         return Ok(None);
     }
     let mut actions = client.subscribe_app(true, false).await?;
+    // Scripts that draw in the app (`swarm.panel`) send it what they have.
+    let started = AppMsg { kind: AppMsgKind::Event, name: "started".into(), session: None, app: Some(app_id().to_string()), args: "{}".into() };
+    let _ = client.send_app(started).await;
     loop {
         match tokio::time::timeout(Duration::from_secs(5), actions.recv()).await {
             Ok(Ok(msg)) => {

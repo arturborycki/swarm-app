@@ -223,7 +223,7 @@ pub enum SwarmSessionsEvent {
     /// A session's program needs the user, finished, failed or asked for a
     /// notification: the window showing it marks it seen; otherwise the user
     /// is told (title, body).
-    Program { daemon_id: String, warp_session_id: Option<u64>, title: String, body: String },
+    Program { daemon_id: String, warp_session_id: Option<u64>, title: String, body: String, needs_user: bool },
     /// `swarmctl up` started these sessions (a layout): the front window
     /// opens them as tabs, in layout order.
     OpenLayout { host: Host, sessions: Vec<DaemonSession> },
@@ -332,14 +332,14 @@ impl SwarmSessions {
         news.retain(|(id, _, _, urgent)| {
             may_notify(self.last_notified.entry((host.clone(), id.clone())).or_insert(0), now, *urgent)
         });
-        for (daemon_id, title, body, _) in news {
+        for (daemon_id, title, body, needs_user) in news {
             announce(format!("{title}: {body}"), ctx);
             let warp_session_id = self
                 .sessions_on(host.as_deref())
                 .iter()
                 .find(|s| s.id == daemon_id)
                 .and_then(|s| s.ui.get(daemon::META_SESSION_ID)?.parse::<u64>().ok());
-            ctx.emit(SwarmSessionsEvent::Program { daemon_id, warp_session_id, title, body });
+            ctx.emit(SwarmSessionsEvent::Program { daemon_id, warp_session_id, title, body, needs_user });
         }
         if changed {
             ctx.emit(SwarmSessionsEvent::Changed);

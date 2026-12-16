@@ -1187,6 +1187,11 @@ pub struct Workspace {
     #[cfg(unix)]
     swarm_picker: ViewHandle<crate::swarm::picker::SwarmPicker>,
     show_swarm_picker: bool,
+    /// The panels scripts draw (`swarm.panel`).
+    #[cfg(unix)]
+    swarm_panels: ViewHandle<crate::swarm::panels::PanelsView>,
+    #[cfg(unix)]
+    show_swarm_panels: bool,
     /// The connect sheet (Connect…, ⌃⌘H).
     #[cfg(unix)]
     swarm_connect: ViewHandle<crate::swarm::connect::SwarmConnect>,
@@ -2798,7 +2803,7 @@ impl Workspace {
                 return;
             }
             if let crate::swarm::sessions::SwarmSessionsEvent::Attention { title, body } = event {
-                me.notify_swarm_attention(title.clone(), body.clone(), None, ctx);
+                me.notify_swarm_attention(title.clone(), body.clone(), None, Default::default(), ctx);
             }
             if let crate::swarm::sessions::SwarmSessionsEvent::AppAction { host, msg } = event {
                 me.swarm_app_action(host.clone(), msg.clone(), ctx);
@@ -2813,8 +2818,8 @@ impl Workspace {
                 }
                 return;
             }
-            if let crate::swarm::sessions::SwarmSessionsEvent::Program { daemon_id, warp_session_id, title, body } = event {
-                me.on_swarm_program(daemon_id, *warp_session_id, title.clone(), body.clone(), ctx);
+            if let crate::swarm::sessions::SwarmSessionsEvent::Program { daemon_id, warp_session_id, title, body, needs_user } = event {
+                me.on_swarm_program(daemon_id, *warp_session_id, title.clone(), body.clone(), *needs_user, ctx);
             }
             me.sync_swarm_tab_names(ctx);
             me.settle_swarm_local_tabs(ctx);
@@ -3630,6 +3635,10 @@ impl Workspace {
             #[cfg(unix)]
             swarm_picker: Self::build_swarm_picker(ctx),
             show_swarm_picker: false,
+            #[cfg(unix)]
+            swarm_panels: Self::build_swarm_panels(ctx),
+            #[cfg(unix)]
+            show_swarm_panels: true,
             #[cfg(unix)]
             swarm_connect: Self::build_swarm_connect(ctx),
             show_swarm_connect: false,
@@ -6709,7 +6718,14 @@ impl Workspace {
     /// front window only (so several windows don't repeat it), when the user
     /// has notifications on.
     #[cfg(unix)]
-    fn notify_swarm_attention(&mut self, title: String, body: String, data: Option<String>, ctx: &mut ViewContext<Self>) {
+    fn notify_swarm_attention(
+        &mut self,
+        title: String,
+        body: String,
+        data: Option<String>,
+        about: crate::swarm::notify::About,
+        ctx: &mut ViewContext<Self>,
+    ) {
         let settings = SessionSettings::as_ref(ctx).notifications.value().clone();
         // Sessions needing the user is what Swarm's notifications are for, so
         // they're on until the user turns them off: the first one turns them
@@ -6720,6 +6736,10 @@ impl Workspace {
         }
         let front = ctx.windows().active_window().or_else(|| ctx.windows().frontmost_window_id());
         if front.is_some_and(|w| w != ctx.window_id()) {
+            return;
+        }
+        let about = crate::swarm::notify::About { away: ctx.windows().active_window().is_none(), ..about };
+        if !crate::swarm::notify::allow(&title, &body, about) {
             return;
         }
         let notification = UserNotification::new_with_sound(title, body, data, settings.play_notification_sound);
@@ -6738,9 +6758,6 @@ impl Workspace {
             other => log::info!("swarm: notifications not allowed: {other:?}"),
         });
     }
-
-    #[cfg(not(unix))]
-    fn notify_swarm_attention(&mut self, _title: String, _body: String, _data: Option<String>, _ctx: &mut ViewContext<Self>) {}
 
     /// Shows sessions' daemon names (renamed elsewhere, e.g. `swarmctl rename`)
     /// as their tabs' titles.
@@ -6795,6 +6812,7 @@ impl Workspace {
         warp_session_id: Option<u64>,
         title: String,
         body: String,
+        needs_user: bool,
         ctx: &mut ViewContext<Self>,
     ) {
         let in_front = ctx.windows().active_window() == Some(ctx.window_id());
@@ -6809,8 +6827,16 @@ impl Workspace {
             crate::swarm::sessions::SwarmSessions::as_ref(ctx).mark_program_seen(daemon_id);
             return;
         }
+        let data = Self::swarm_notification_data(daemon_id, ctx);
+        let about = crate::swarm::notify::About { needs_user, ..Default::default() };
+        self.notify_swarm_attention(title, body, data, about, ctx);
+    }
+
+    /// What a notification about daemon session `daemon_id` carries, so a click opens it.
+    #[cfg(unix)]
+    fn swarm_notification_data(daemon_id: &str, ctx: &AppContext) -> Option<String> {
         let sessions = crate::swarm::sessions::SwarmSessions::as_ref(ctx);
-        let data = sessions.host_of(daemon_id).map(|host| {
+        sessions.host_of(daemon_id).map(|host| {
             let permission = sessions.awaiting_permission(&host, daemon_id);
             let context = crate::notification::NotificationContext::SwarmSession {
                 host,
@@ -6818,8 +6844,7 @@ impl Workspace {
                 permission,
             };
             serde_json::to_string(&context).unwrap_or_default()
-        });
-        self.notify_swarm_attention(title, body, data, ctx);
+        })
     }
 
     #[cfg(not(unix))]
@@ -6829,6 +6854,7 @@ impl Workspace {
         _warp_session_id: Option<u64>,
         _title: String,
         _body: String,
+        _needs_user: bool,
         _ctx: &mut ViewContext<Self>,
     ) {
     }
@@ -18206,6 +18232,13 @@ impl Workspace {
             } => {
                 // Right now, all notifications are block-specific, but in the future,
                 // we might want to serialize a block-agnostic notification context.
+                #[cfg(unix)]
+                {
+                    let about = crate::swarm::notify::About { away: ctx.windows().active_window().is_none(), ..Default::default() };
+                    if crate::swarm::SWARM_CHROME && !crate::swarm::notify::allow(&notification.title, &notification.body, about) {
+                        return;
+                    }
+                }
                 let window_id = ctx.window_id();
                 let pane_group_id = pane_group.id();
                 let pane_id = *pane_id;
@@ -24567,6 +24600,17 @@ impl Workspace {
                 .finish()
         };
 
+        #[cfg(unix)]
+        let terminal_content = if self.show_swarm_panels && crate::swarm::panels::any() {
+            Flex::row()
+                .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .with_child(Shrinkable::new(1., terminal_content).finish())
+                .with_child(ChildView::new(&self.swarm_panels).finish())
+                .finish()
+        } else {
+            terminal_content
+        };
+
         let vertical_tabs_active =
             FeatureFlag::VerticalTabs.is_enabled() && *TabSettings::as_ref(app).use_vertical_tabs;
         let pane_group = self.active_tab_pane_group().as_ref(app);
@@ -27916,7 +27960,13 @@ impl TypedActionView for Workspace {
                 #[cfg(not(unix))]
                 let _ = (host, port);
             }
-            SwarmOpenPort { host: None, port } => ctx.open_url(&format!("http://localhost:{port}")),
+            SwarmOpenPort { host: None, port } => {
+                #[cfg(unix)]
+                let path = crate::swarm::lua_config::port(*port).map(|p| p.path).unwrap_or_default();
+                #[cfg(not(unix))]
+                let path = "";
+                ctx.open_url(&format!("http://localhost:{port}{path}"))
+            }
             SwarmOpenPort { host: Some(host), port } => {
                 #[cfg(unix)]
                 self.swarm_forward_port(host.clone(), *port, ctx);
@@ -27982,6 +28032,10 @@ impl TypedActionView for Workspace {
             SwarmRunLuaLink { .. } => {}
             #[cfg(unix)]
             SwarmReloadLuaConfig => self.swarm_reload_lua_config(true, ctx),
+            #[cfg(unix)]
+            SwarmTogglePanels => self.swarm_toggle_panels(ctx),
+            #[cfg(not(unix))]
+            SwarmTogglePanels => {}
             #[cfg(not(unix))]
             SwarmReloadLuaConfig => {}
             #[cfg(not(unix))]

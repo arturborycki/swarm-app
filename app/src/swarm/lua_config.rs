@@ -40,6 +40,9 @@ pub struct Config {
     /// `swarm.link` rules: output that matches becomes a link.
     #[serde(default)]
     pub links: Vec<LinkRule>,
+    /// `swarm.port` declarations: what development servers are called.
+    #[serde(default)]
+    pub ports: Vec<PortDef>,
     /// `swarm.segment` declarations: text shown in a session's pane header.
     #[serde(default)]
     pub segments: Vec<SegmentDef>,
@@ -54,6 +57,29 @@ pub struct LinkRule {
     pub open: String,
     #[serde(default)]
     pub target: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct PortDef {
+    pub port: u16,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The page to open, from `/`.
+    #[serde(default)]
+    pub path: String,
+}
+
+static PORTS: Mutex<Vec<PortDef>> = Mutex::new(Vec::new());
+
+pub fn set_ports(defs: &[PortDef]) {
+    if let Ok(mut p) = PORTS.lock() {
+        *p = defs.to_vec();
+    }
+}
+
+/// What init.lua says about `port`.
+pub fn port(port: u16) -> Option<PortDef> {
+    PORTS.lock().ok()?.iter().find(|p| p.port == port).cloned()
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -545,6 +571,8 @@ pub fn app_action(name: &str, args: &serde_json::Value) -> Result<Target, String
         "pane.close" => app("pane_group:close_current_session".into()),
         "pane.zoom" => app("pane_group:toggle_maximize_pane".into()),
         "config.reload" => app("swarm:reload_config".into()),
+        "panel.toggle" => app("swarm:toggle_panels".into()),
+        "panel.set" | "tabs.report" | "notify" => Err(format!("{name} is for scripts; a key can't run it")),
         "pane.open" | "tab.open" => Err(format!(
             "{name} shows a session a script started (swarm.split, swarm.app.perform); a key can't name the session"
         )),
@@ -608,6 +636,12 @@ pub enum AppRequest {
     OpenTab { focus: bool },
     /// Bring the message's session's pane to the front.
     Focus,
+    /// Show a desktop notification, about the message's session if any.
+    Notify { title: String, body: String, urgent: bool },
+    /// Say which tabs and panes are open, as a `tabs` event with this `reply`.
+    ReportTabs { reply: String },
+    /// Show, update or (`None`) remove a script's panel.
+    Panel { name: String, panel: Option<super::panels::Panel> },
     /// Anything a key could do, on the message's session's pane.
     Run(Target),
 }
@@ -626,6 +660,13 @@ pub fn app_request(name: &str, args: &serde_json::Value) -> Result<AppRequest, S
             Ok(AppRequest::OpenPane { direction, focus, beside: arg_str(args, "beside").map(str::to_string) })
         }
         "tab.open" => Ok(AppRequest::OpenTab { focus }),
+        "notify" => Ok(AppRequest::Notify {
+            title: arg_str(args, "title").unwrap_or("Swarm").to_string(),
+            body: arg_str(args, "body").unwrap_or_default().to_string(),
+            urgent: args.get("urgent").and_then(|v| v.as_bool()).unwrap_or(false),
+        }),
+        "tabs.report" => Ok(AppRequest::ReportTabs { reply: arg_str(args, "reply").unwrap_or_default().to_string() }),
+        "panel.set" => super::panels::parse(args).map(|(name, panel)| AppRequest::Panel { name, panel }),
         "pane.focus" if args.get("direction").is_none() => Ok(AppRequest::Focus),
         "session.open" | "session.switch" if args.get("direction").is_none() => Ok(AppRequest::Focus),
         // Custom actions run through swarmctl, not the app.
