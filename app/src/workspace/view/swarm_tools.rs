@@ -100,8 +100,7 @@ impl Workspace {
                     me.show_swarm_new_agent = false;
                     // Where it says when it needs the user, and what it did.
                     if !board::is_on() {
-                        board::turn_on(|| swarmctl_command(None));
-                        me.show_swarm_panels = true;
+                        me.swarm_turn_board_on(ctx);
                     }
                     ctx.notify();
                     return;

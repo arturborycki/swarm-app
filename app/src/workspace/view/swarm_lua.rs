@@ -66,7 +66,7 @@ impl Workspace {
     pub(super) fn schedule_swarm_lua_poll(&mut self, ctx: &mut ViewContext<Self>) {
         self.swarm_reload_lua_config(false, ctx);
         self.swarm_show_held_notifications(ctx);
-        board::keep_up(|| swarmctl_command(None));
+        self.swarm_keep_board_up(ctx);
         if panels::prune() {
             ctx.notify();
         }
@@ -863,6 +863,21 @@ impl Workspace {
         self.open_right_panel(&context, &pane_group, CodeReviewPaneEntrypoint::RightPanel, None, ctx);
     }
 
+    pub(super) fn swarm_turn_board_on(&mut self, ctx: &mut ViewContext<Self>) {
+        board::turn_on();
+        self.swarm_keep_board_up(ctx);
+        self.show_swarm_panels = true;
+    }
+
+    fn swarm_keep_board_up(&self, ctx: &mut ViewContext<Self>) {
+        let hosts = SwarmSessions::as_ref(ctx).hosts_with_reports();
+        board::keep_up(hosts, |host| {
+            let mut command = swarmctl_command(host)?;
+            command.env_remove("SWARM_SESSION_ID");
+            Some(command)
+        });
+    }
+
     /// View → Agent Board. A board that a script of the user's shows is only shown or hidden.
     pub(super) fn swarm_toggle_agent_board(&mut self, ctx: &mut ViewContext<Self>) {
         match (board::is_on(), panels::has(board::PANEL)) {
@@ -870,13 +885,12 @@ impl Workspace {
             (_, true) if !self.show_swarm_panels => self.show_swarm_panels = true,
             (true, _) => {
                 board::turn_off();
-                panels::set(None, board::PANEL.to_string(), None);
+                panels::remove_everywhere(board::PANEL);
                 self.show_swarm_panels &= panels::any();
             }
             (false, true) => self.show_swarm_panels = false,
             (false, false) => {
-                board::turn_on(|| swarmctl_command(None));
-                self.show_swarm_panels = true;
+                self.swarm_turn_board_on(ctx);
             }
         }
         self.swarm_panels.update(ctx, |_, ctx| ctx.notify());
