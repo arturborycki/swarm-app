@@ -7147,7 +7147,6 @@ impl Workspace {
         text: String,
         ctx: &mut ViewContext<Self>,
     ) {
-        use warp_terminal::local_tty::daemon::META_SESSION_ID;
         let session = crate::swarm::sessions::SwarmSessions::as_ref(ctx)
             .sessions_on(host.as_deref())
             .iter()
@@ -7157,7 +7156,7 @@ impl Workspace {
             self.swarm_alert("The session is gone", "It ended or was closed after the search.", ctx);
             return;
         };
-        let warp_id = session.ui.get(META_SESSION_ID).and_then(|v| v.parse::<u64>().ok());
+        let warp_id = warp_terminal::local_tty::daemon::warp_session_id(&session);
         let open = warp_id.and_then(|warp_id| {
             self.tabs.iter().enumerate().find_map(|(index, tab)| {
                 let views = tab.pane_group.as_ref(ctx).terminal_views(ctx);

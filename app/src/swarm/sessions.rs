@@ -338,7 +338,7 @@ impl SwarmSessions {
                 .sessions_on(host.as_deref())
                 .iter()
                 .find(|s| s.id == daemon_id)
-                .and_then(|s| s.ui.get(daemon::META_SESSION_ID)?.parse::<u64>().ok());
+                .and_then(daemon::warp_session_id);
             ctx.emit(SwarmSessionsEvent::Program { daemon_id, warp_session_id, title, body, needs_user });
         }
         if changed {
@@ -646,9 +646,7 @@ impl SwarmSessions {
     /// `None` for a terminal that isn't a session this app follows.
     pub fn status_for(&self, warp_session_id: u64) -> Option<SessionStatus> {
         let (host, session) = self.by_host.iter().find_map(|(host, sessions)| {
-            let s = sessions.iter().find(|s| {
-                s.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok()) == Some(warp_session_id)
-            })?;
+            let s = sessions.iter().find(|s| daemon::warp_session_id(s) == Some(warp_session_id))?;
             Some((host, s))
         })?;
         let needs_attention = self.attention.contains_key(&(host.clone(), session.id.clone()));
@@ -710,9 +708,7 @@ impl SwarmSessions {
     /// The session behind a terminal and its host, by Warp session id.
     pub fn session_for(&self, warp_session_id: u64) -> Option<(Host, &DaemonSession)> {
         self.by_host.iter().find_map(|(host, sessions)| {
-            let s = sessions.iter().find(|s| {
-                s.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok()) == Some(warp_session_id)
-            })?;
+            let s = sessions.iter().find(|s| daemon::warp_session_id(s) == Some(warp_session_id))?;
             Some((host.clone(), s))
         })
     }
@@ -722,7 +718,7 @@ impl SwarmSessions {
         self.by_host
             .values()
             .flatten()
-            .find(|s| s.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok()) == Some(warp_session_id))
+            .find(|s| daemon::warp_session_id(s) == Some(warp_session_id))
             .map(|s| s.id.clone())
     }
 
@@ -737,7 +733,7 @@ impl SwarmSessions {
             .values()
             .flatten()
             .find(|s| s.id == daemon_id)
-            .and_then(|s| s.ui.get(daemon::META_SESSION_ID)?.parse::<u64>().ok());
+            .and_then(daemon::warp_session_id);
         if let Some(warp_session_id) = warp_session_id {
             ctx.emit(SwarmSessionsEvent::Output { daemon_id, warp_session_id });
         }
@@ -748,7 +744,7 @@ impl SwarmSessions {
         self.by_host
             .values()
             .flatten()
-            .find(|s| s.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok()) == Some(warp_session_id))?
+            .find(|s| daemon::warp_session_id(s) == Some(warp_session_id))?
             .name
             .clone()
     }

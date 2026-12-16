@@ -70,6 +70,17 @@ pub fn mark_reattached(warp_session_id: u64) {
     REATTACHED.lock().unwrap().insert(warp_session_id);
 }
 
+/// The Warp session id of the tab showing each daemon session that has no id
+/// of its own, by daemon session id (see [`REATTACH_UNMANAGED_ID_ENV`]).
+static UNMANAGED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+/// The Warp session id `session` is shown under: its shell's, or the one its tab
+/// here gave it if Warp's integration isn't set up in it.
+pub fn warp_session_id(session: &SessionInfo) -> Option<u64> {
+    let own = session.ui.get(META_SESSION_ID).and_then(|v| v.parse().ok());
+    own.or_else(|| UNMANAGED.lock().unwrap().get(&session.id).copied())
+}
+
 /// Where each daemon-backed Warp session lives (true: a remote host). Warp
 /// otherwise guesses from the shell's hostname, which changes as a Mac moves
 /// between networks, so long-lived local sessions would turn "remote".
@@ -297,6 +308,9 @@ pub const REATTACH_WARP_ID_ENV: &str = "SWARM_REATTACH_WARP_SESSION_ID";
 /// Set on a session without Warp shell integration that is an idle shell of
 /// this type (`zsh`, `bash`, `fish`): Warp's setup script is typed into it.
 pub const REATTACH_WARPIFY_SHELL_ENV: &str = "SWARM_REATTACH_WARPIFY_SHELL";
+/// Set on a session that gets no Warp shell integration (a program is running in
+/// it, or it's only watched): the Warp session id the tab shows it under.
+pub const REATTACH_UNMANAGED_ID_ENV: &str = "SWARM_REATTACH_UNMANAGED_ID";
 /// The ssh host alias of a remote session; absent for the local daemon.
 pub const REATTACH_HOST_ENV: &str = "SWARM_REATTACH_HOST";
 /// Set to watch the session without typing into or resizing it.
@@ -337,8 +351,55 @@ pub fn without_reattach_keys(
     env.remove(std::ffi::OsStr::new(REATTACH_SESSION_ENV));
     env.remove(std::ffi::OsStr::new(REATTACH_WARP_ID_ENV));
     env.remove(std::ffi::OsStr::new(REATTACH_WARPIFY_SHELL_ENV));
+    env.remove(std::ffi::OsStr::new(REATTACH_UNMANAGED_ID_ENV));
     env.remove(std::ffi::OsStr::new(REATTACH_HOST_ENV));
     env
+}
+
+/// The shell hooks that put a fresh terminal model into "`command` is running",
+/// sent ahead of the output of a session without Warp's integration. Such a
+/// session sends none itself, and until they come the model takes all output
+/// for a starting shell's and keeps it hidden. They are what a shell with the
+/// integration sends from its start to the moment a command runs.
+pub fn running_program_hooks(warp_session_id: u64, shell: &str, command: &str, cwd: &str, home: &str) -> Vec<u8> {
+    use serde_json::json;
+    let id = warp_session_id;
+    let block = |n: u8| format!("precmd-{id}-{n}");
+    let finished = |n: u8| json!({ "hook": "CommandFinished", "value": { "exit_code": 0, "next_block_id": block(n), "session_id": id } });
+    let precmd = |n: u8| {
+        json!({ "hook": "Precmd", "value": {
+            "exit_code": 0, "next_block_id": block(n), "pwd": cwd, "ps1": "", "honor_ps1": false, "session_id": id,
+        } })
+    };
+    let dcs = |hook: &serde_json::Value| format!("\x1bP$d{}\x1b\\", hex::encode(hook.to_string()));
+    let ready = [
+        json!({ "hook": "InitShell", "value": { "session_id": id, "shell": shell, "user": "", "hostname": "" } }),
+        finished(0),
+        precmd(0),
+        // What isn't known is empty; the hook isn't accepted without these fields.
+        json!({ "hook": "Bootstrapped", "value": {
+            "session_id": id, "shell": shell, "home_dir": home, "histfile": "", "path": "", "aliases": "", "abbreviations": "",
+            "function_names": "", "env_var_names": "", "builtins": "", "keywords": "", "shell_version": "",
+        } }),
+        finished(1),
+        precmd(1),
+    ];
+    let run = json!({ "hook": "Preexec", "value": { "command": command, "session_id": id } });
+    // The shell echoes the command line before it runs it.
+    [ready.iter().map(dcs).collect(), command.to_string(), dcs(&run)].concat().into_bytes()
+}
+
+/// [`running_program_hooks`] for `session`, as far as the daemon knows what runs in it.
+fn unmanaged_hooks(warp_session_id: u64, session: &SessionInfo, is_remote: bool) -> Vec<u8> {
+    let argv0 = session.command.first().map(|p| p.rsplit('/').next().unwrap_or(p).trim_start_matches('-'));
+    let shell = argv0.filter(|p| matches!(*p, "zsh" | "bash" | "fish"));
+    let command = match (&session.foreground, shell) {
+        (Some(program), _) => session.ui.get(META_RESTART).unwrap_or(program).clone(),
+        (None, Some(shell)) => shell.to_string(),
+        (None, None) => session.command.join(" "),
+    };
+    let home = if is_remote { String::new() } else { std::env::var("HOME").unwrap_or_default() };
+    running_program_hooks(warp_session_id, shell.unwrap_or("zsh"), &clean_text(&command), session.cwd.as_deref().unwrap_or(""), &home)
 }
 
 pub use swarm_client::swarm_proto::SessionInfo as DaemonSession;
@@ -626,7 +687,7 @@ fn update_sessions(warp_session_ids: Vec<u64>, update: swarm_client::swarm_proto
             let result = async {
                 let client = daemons.client(host.as_deref()).await?;
                 for session in client.list().await? {
-                    let id = session.ui.get(META_SESSION_ID).and_then(|v| v.parse::<u64>().ok());
+                    let id = warp_session_id(&session);
                     if id.is_some_and(|id| warp_session_ids.contains(&id)) {
                         client.set_meta(&session.id, update.clone()).await?;
                     }
@@ -698,6 +759,9 @@ impl DaemonSpawner {
         let reattach = env_vars.remove(std::ffi::OsStr::new(REATTACH_SESSION_ENV));
         let warp_id = env_vars.remove(std::ffi::OsStr::new(REATTACH_WARP_ID_ENV));
         let warpify = env_vars.remove(std::ffi::OsStr::new(REATTACH_WARPIFY_SHELL_ENV));
+        let unmanaged_id = env_vars
+            .remove(std::ffi::OsStr::new(REATTACH_UNMANAGED_ID_ENV))
+            .and_then(|v| v.to_str()?.parse::<u64>().ok());
         let host = env_vars.remove(std::ffi::OsStr::new(REATTACH_HOST_ENV)).map(|h| h.to_string_lossy().into_owned());
         let readonly = env_vars.remove(std::ffi::OsStr::new(REATTACH_READONLY_ENV)).is_some();
         if let Some(id) = reattach {
@@ -724,7 +788,12 @@ impl DaemonSpawner {
                 anyhow::Ok((client, info, att))
             })?;
             log::info!("swarm: re-attached to daemon session {id} on {host:?} (pid {}, read-only: {readonly})", info.pid);
-            return self.bridge(host, client, info, att, true);
+            // A watching tab isn't the session's own: another may have it open.
+            if let Some(id) = unmanaged_id.filter(|_| !readonly) {
+                UNMANAGED.lock().unwrap().insert(info.id.clone(), id);
+            }
+            let hooks = unmanaged_id.map(|id| unmanaged_hooks(id, &info, host.is_some())).unwrap_or_default();
+            return self.bridge(host, client, info, att, hooks, true);
         }
 
         let session_id = shell_starter.session_id();
@@ -769,7 +838,7 @@ impl DaemonSpawner {
             anyhow::Ok((client, info, att))
         })?;
         log::info!("swarm: created daemon session {} (pid {})", info.id, info.pid);
-        self.bridge(None, client, info, att, false)
+        self.bridge(None, client, info, att, Vec::new(), false)
     }
 
     fn bridge(
@@ -778,6 +847,7 @@ impl DaemonSpawner {
         client: Client,
         info: SessionInfo,
         att: Attachment,
+        first: Vec<u8>,
         guard_replay: bool,
     ) -> Result<(PtySpawnResult, Box<dyn PtyHandle>)> {
         let (ours, theirs) = StdUnixStream::pair()?;
@@ -787,7 +857,7 @@ impl DaemonSpawner {
         // A remote shell's pid means nothing here and could name an unrelated
         // local process; report launchd's, which nothing here can signal.
         let pid = if host.is_some() { 1 } else { info.pid };
-        self.daemons.rt.spawn(run_bridge(self.daemons, host, client, att, ours, ctl_rx, status.clone(), guard_replay));
+        self.daemons.rt.spawn(run_bridge(self.daemons, host, client, att, ours, first, ctl_rx, status.clone(), guard_replay));
         let handle = DaemonPtyHandle { pid, status, ctl: ctl_tx };
         Ok((PtySpawnResult { pid, leader_fd: theirs.into_raw_fd() }, Box::new(handle)))
     }
@@ -808,6 +878,7 @@ async fn run_bridge(
     mut client: Client,
     mut att: Attachment,
     sock: StdUnixStream,
+    first: Vec<u8>,
     mut ctl: mpsc::UnboundedReceiver<Ctl>,
     status: Arc<Mutex<Option<ObservedExitStatus>>>,
     guard_replay: bool,
@@ -835,6 +906,10 @@ async fn run_bridge(
     let mut timed = false;
     let mut buf = vec![0u8; 64 * 1024];
     quiet_output(&id, ATTACH_GRACE);
+    // If the tab is already gone, the loop's first write or read ends it.
+    if !first.is_empty() {
+        let _ = wr.write_all(&first).await;
+    }
 
     loop {
         tokio::select! {

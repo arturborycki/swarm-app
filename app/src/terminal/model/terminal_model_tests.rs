@@ -2409,3 +2409,25 @@ fn cloud_mode_setup_phase_ended_does_not_emit_when_not_sharing() {
     let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(events.is_empty());
 }
+
+/// swarm-term: a session opened while a program runs in it has no shell hooks of its own.
+#[cfg(unix)]
+#[test]
+fn a_running_program_without_shell_integration_shows_its_output() {
+    let id = 4242;
+    let mut terminal = TerminalModel::mock(None, None);
+    terminal.register_session_id(id.into());
+    // As in a new tab: the shell hasn't reported anything yet.
+    terminal.block_list_mut().reinit_shell(None);
+    assert!(!terminal.block_list().is_bootstrapped());
+    let hooks = warp_terminal::local_tty::daemon::running_program_hooks(id, "zsh", "serve", "/tmp", "/");
+    terminal.process_bytes(hooks.as_slice());
+    terminal.process_bytes("ready\r\n");
+
+    assert!(terminal.block_list().is_bootstrapping_precmd_done());
+    let block = terminal.block_list().active_block();
+    assert_eq!(block.state(), BlockState::Executing);
+    assert_eq!(block.command_to_string(), "serve");
+    assert!(block.output_to_string().contains("ready"));
+    assert!(block.height(&crate::terminal::model::block::TranscriptScope::Terminal).as_f64() > 0.0, "the block is visible");
+}
