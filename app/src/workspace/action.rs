@@ -174,6 +174,8 @@ pub enum WorkspaceAction {
     SwarmRunLuaAction(String),
     /// swarm-term: run a custom action for a clicked `swarm.link` match (arguments as JSON).
     SwarmRunLuaLink { name: String, args: String },
+    /// swarm-term: show or hide the panels scripts draw (`swarm.panel`).
+    SwarmTogglePanels,
     /// swarm-term: load init.lua again.
     SwarmReloadLuaConfig,
     /// swarm-term: copy the app's, daemons' and updater's state for a bug report.
@@ -1258,6 +1260,7 @@ impl WorkspaceAction {
             | SwarmLuaKey(_)
             | SwarmRunLuaAction(_)
             | SwarmRunLuaLink { .. }
+            | SwarmTogglePanels
             | SwarmReloadLuaConfig
             | SwarmCopyDebugInfo
             | SwarmSetUpAgents

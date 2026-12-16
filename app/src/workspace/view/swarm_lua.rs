@@ -13,6 +13,7 @@ use warpui::{SingletonEntity, ViewContext};
 use super::Workspace;
 use super::swarm_tools::swarmctl_command;
 use crate::swarm::lua_config::{self, AppRequest, Config, Loaded, Target};
+use crate::swarm::{notify, panels};
 use crate::swarm::sessions::SwarmSessions;
 use warp_terminal::local_tty::daemon::DaemonSession;
 
@@ -57,6 +58,10 @@ const EXCLUSIVE_NAMED: &[&str] = &[
 impl Workspace {
     pub(super) fn schedule_swarm_lua_poll(&mut self, ctx: &mut ViewContext<Self>) {
         self.swarm_reload_lua_config(false, ctx);
+        self.swarm_show_held_notifications(ctx);
+        if panels::prune() {
+            ctx.notify();
+        }
         let _ = ctx.spawn(
             async move { warpui::r#async::Timer::after(POLL).await },
             |me, _, ctx| {
@@ -356,6 +361,11 @@ impl Workspace {
 
         lua_config::set_links(&config.links);
         lua_config::set_segments(&config.segments);
+        lua_config::set_ports(&config.ports);
+        notify::set_rules(notify::Rules::from_settings(&config.settings));
+        if let Some(v) = config.settings.get("notify.long_command") {
+            swarm_long_command_notifications(v, ctx);
+        }
         let bound = config.bindings.len();
         let actions = config.actions.values().filter(|a| !a.hidden).count();
         let exists = config.exists;
@@ -610,6 +620,25 @@ impl Workspace {
                 return;
             }
         };
+        // Not about a pane of this window.
+        match request {
+            AppRequest::ReportTabs { reply } => return self.swarm_report_tabs(host, &reply, ctx),
+            AppRequest::Panel { name, panel } => {
+                let new = panels::set(host, name, panel);
+                // A new panel shows even where an earlier one was hidden.
+                self.show_swarm_panels |= new;
+                self.swarm_panels.update(ctx, |_, ctx| ctx.notify());
+                ctx.notify();
+                return;
+            }
+            AppRequest::Notify { title, body, urgent } => {
+                if front {
+                    self.swarm_script_notification(title, body, urgent, msg.session.as_deref(), ctx);
+                }
+                return;
+            }
+            _ => {}
+        }
         let find = |id: &String, ctx: &warpui::AppContext| {
             SwarmSessions::as_ref(ctx).sessions_on(host.as_deref()).iter().find(|s| &s.id == id).cloned()
         };
@@ -701,6 +730,7 @@ impl Workspace {
                 }
                 (None, None) => {}
             },
+            AppRequest::ReportTabs { .. } | AppRequest::Panel { .. } | AppRequest::Notify { .. } => {}
             AppRequest::Run(target) => {
                 // On the session's pane, or the focused one when the script named none.
                 let view_id = match &shown {
@@ -716,6 +746,92 @@ impl Workspace {
             }
         }
         ctx.notify();
+    }
+
+    /// Answers `swarm.app.tabs()` with this window's tabs and panes, as a `tabs` event.
+    fn swarm_report_tabs(&self, to: Host, reply: &str, ctx: &mut ViewContext<Self>) {
+        let windows = ctx.window_ids().filter(|w| ctx.views_of_type::<Workspace>(*w).is_some_and(|v| !v.is_empty())).count();
+        let sessions = SwarmSessions::as_ref(ctx);
+        let tabs: Vec<serde_json::Value> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let group = tab.pane_group.as_ref(ctx);
+                let panes: Vec<serde_json::Value> = group
+                    .visible_panes_split_down()
+                    .into_iter()
+                    .filter_map(|(pane, down)| {
+                        let id = group.terminal_view_from_pane_id(pane, ctx)?.as_ref(ctx).active_block_session_id()?.as_u64();
+                        let (host, s) = sessions.session_for(id)?;
+                        let split = if down { "down" } else { "right" };
+                        Some(serde_json::json!({ "host": host, "session": s.id, "name": s.name, "split": split }))
+                    })
+                    .collect();
+                serde_json::json!({ "active": i == self.active_tab_index, "panes": panes })
+            })
+            .filter(|t| t["panes"].as_array().is_some_and(|p| !p.is_empty()))
+            .collect();
+        let front = self.swarm_is_front_window(ctx);
+        daemon::send_app_event(to, "tabs", None, serde_json::json!({ "reply": reply, "windows": windows, "front": front, "tabs": tabs }));
+    }
+
+    /// A script's `swarm.notify`: a click on it opens the session it's about.
+    fn swarm_script_notification(&mut self, title: String, body: String, urgent: bool, session: Option<&str>, ctx: &mut ViewContext<Self>) {
+        let on_screen = ctx.windows().active_window() == Some(ctx.window_id())
+            && session.is_some_and(|id| {
+                let here = SwarmSessions::as_ref(ctx);
+                let Some(host) = here.host_of(id) else { return false };
+                let Some(s) = here.sessions_on(host.as_deref()).iter().find(|s| s.id == id) else { return false };
+                self.swarm_session_pane(s, ctx).is_some_and(|(tab, _)| tab == self.active_tab_index)
+            });
+        let data = session.and_then(|id| Self::swarm_notification_data(id, ctx));
+        self.notify_swarm_attention(title, body, data, notify::About { urgent, on_screen, ..Default::default() }, ctx);
+    }
+
+    /// Sums up the notifications that were held back, once they may be shown.
+    fn swarm_show_held_notifications(&mut self, ctx: &mut ViewContext<Self>) {
+        if !self.swarm_is_front_window(ctx) {
+            return;
+        }
+        let away = ctx.windows().active_window().is_none();
+        let Some((title, body)) = notify::take_summary(away) else { return };
+        if away {
+            self.notify_swarm_attention(title, body, None, notify::About { urgent: true, ..Default::default() }, ctx);
+        } else {
+            let text = format!("{title}\n{body}");
+            self.toast_stack.update(ctx, |toasts, ctx| toasts.add_persistent_toast(DismissibleToast::default(text), ctx));
+        }
+    }
+
+    pub(super) fn swarm_toggle_panels(&mut self, ctx: &mut ViewContext<Self>) {
+        if !panels::any() {
+            self.swarm_alert("No script panels", "A script shows one with swarm.panel; swarm.agent.board() lists the agents that are running.", ctx);
+            return;
+        }
+        self.show_swarm_panels = !self.show_swarm_panels;
+        ctx.notify();
+    }
+
+    pub(super) fn build_swarm_panels(ctx: &mut ViewContext<Self>) -> warpui::ViewHandle<panels::PanelsView> {
+        let view = ctx.add_typed_action_view(panels::PanelsView::new);
+        ctx.subscribe_to_view(&view, |me, _, event, ctx| match event {
+            panels::PanelsEvent::Hide => {
+                me.show_swarm_panels = false;
+                ctx.notify();
+            }
+            panels::PanelsEvent::ShowSession { host, id } => {
+                let msg = daemon::AppMsg {
+                    kind: daemon::AppMsgKind::Action,
+                    name: "pane.focus".into(),
+                    session: Some(id.clone()),
+                    app: None,
+                    args: "{}".into(),
+                };
+                me.swarm_app_action(host.clone(), msg, ctx);
+            }
+        });
+        view
     }
 
     fn swarm_is_front_window(&self, ctx: &ViewContext<Self>) -> bool {
@@ -762,6 +878,27 @@ impl Workspace {
             serde_json::json!({ "bindings": bindings, "problems": problems }),
         );
     }
+}
+
+/// `notify.long_command`: the app's own notification for a command that took
+/// longer than this many seconds and ended out of sight; `false` turns it off.
+fn swarm_long_command_notifications(value: &serde_json::Value, ctx: &mut ViewContext<Workspace>) {
+    use settings::Setting as _;
+    use crate::terminal::session_settings::{NotificationsSettings, SessionSettings};
+    let seconds = value.as_f64().filter(|s| (1.0..1e7).contains(s));
+    SessionSettings::handle(ctx).update(ctx, |s, ctx| {
+        let now = s.notifications.value().clone();
+        let wanted = NotificationsSettings {
+            is_long_running_enabled: seconds.is_some(),
+            long_running_threshold: seconds.map_or(now.long_running_threshold, Duration::from_secs_f64),
+            ..now.clone()
+        };
+        if wanted != now {
+            if let Err(e) = s.notifications.set_value(wanted, ctx) {
+                log::warn!("swarm: couldn't set notify.long_command: {e:#}");
+            }
+        }
+    });
 }
 
 fn add_sequence(
