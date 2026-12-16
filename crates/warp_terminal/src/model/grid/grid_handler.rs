@@ -908,6 +908,67 @@ impl GridHandler {
         }
     }
 
+    /// swarm-term: the first of `patterns` (init.lua's `swarm.link` rules) with a
+    /// match on the row at `displayed_point` that covers the point: the rule's
+    /// index, the match's span, and its text and capture groups (`$0`, `$1`…).
+    /// One row only: a match broken by a soft wrap isn't found.
+    pub fn pattern_link_at_point(
+        &self,
+        displayed_point: Point,
+        patterns: &[regex::Regex],
+    ) -> Option<(usize, Link, Vec<Option<String>>)> {
+        if patterns.is_empty() {
+            return None;
+        }
+        let original_point = self.maybe_translate_point_from_displayed_to_original(displayed_point);
+        let grid_line = self.row(original_point.row)?;
+        let len = grid_line.line_length();
+        if original_point.col >= len {
+            return None;
+        }
+        // The row as text, with each character's column.
+        let mut text = String::new();
+        let mut cols: Vec<(usize, usize)> = Vec::new(); // (byte offset, column)
+        for col in 0..len {
+            let Some(cell) = grid_line.get(col) else { break };
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            cols.push((text.len(), col));
+            text.push(cell.c);
+        }
+        let col_at = |byte: usize| -> usize {
+            match cols.binary_search_by_key(&byte, |(b, _)| *b) {
+                Ok(i) => cols[i].1,
+                Err(i) => cols[i.saturating_sub(1)].1,
+            }
+        };
+        for (index, re) in patterns.iter().enumerate() {
+            for caps in re.captures_iter(&text) {
+                let Some(m) = caps.get(0) else { continue };
+                if m.as_str().is_empty() {
+                    continue;
+                }
+                let start = col_at(m.start());
+                let end = col_at(m.end() - 1);
+                if original_point.col < start || original_point.col > end {
+                    continue;
+                }
+                let groups = caps.iter().map(|g| g.map(|g| g.as_str().to_string())).collect();
+                let mut range = Point { row: original_point.row, col: start }..=Point { row: original_point.row, col: end };
+                if self.has_displayed_output() {
+                    let a = self.maybe_translate_point_from_original_to_displayed(*range.start());
+                    let b = self.maybe_translate_point_from_original_to_displayed(*range.end());
+                    if a <= b {
+                        range = a..=b;
+                    }
+                }
+                return Some((index, Link { range, is_empty: false }, groups));
+            }
+        }
+        None
+    }
+
     /// Returns the contiguous OSC 8 hyperlink span at `displayed_point`, if
     /// the cell there is part of one. The returned range is contiguous;
     /// cross-run grouping by `id` is intentionally out of scope.

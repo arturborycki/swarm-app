@@ -541,3 +541,27 @@ fn test_binding_description_resolve_dynamic_override_falls_back_to_custom_contex
         assert_eq!(resolved, "menu-static");
     });
 }
+
+#[test]
+fn removing_a_group_takes_away_only_its_fixed_bindings() {
+    use crate::keymap::macros::*;
+
+    #[derive(Debug)]
+    enum TypedAction {
+        Copy,
+        Paste,
+    }
+
+    let mut map = Keymap::default();
+    map.register_fixed_bindings([FixedBinding::new("cmd-c", TypedAction::Copy, always!())]);
+    map.register_fixed_bindings([
+        FixedBinding::new("cmd-v", TypedAction::Paste, always!()).with_group("config"),
+        FixedBinding::new("cmd-x", TypedAction::Paste, always!()).with_group("config"),
+    ]);
+    assert_eq!(map.bindings().count(), 3);
+
+    map.remove_fixed_bindings_in_group("config");
+    let left: Vec<_> = map.bindings().map(|b| b.trigger.clone()).collect();
+    assert_eq!(left.len(), 1);
+    assert!(matches!(&left[0], Trigger::Keystrokes(k) if k == &vec![Keystroke::parse("cmd-c").unwrap()]));
+}

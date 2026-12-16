@@ -19586,7 +19586,8 @@ impl TerminalView {
                 ctx.open_url(&uri);
             }
             GridHighlightedLink::Hyperlink { link, uri } if link.contains(position) => {
-                self.open_hyperlink_uri(uri, ctx);
+                let uri = uri.clone();
+                self.open_hyperlink_uri(&uri, ctx);
             }
             _ => (),
         }
@@ -19599,7 +19600,10 @@ impl TerminalView {
 
     /// Open an OSC 8 hyperlink URI. The URI comes from untrusted terminal
     /// output, so it is only opened if it parses as a URL.
-    fn open_hyperlink_uri(&self, uri: &str, ctx: &mut ViewContext<Self>) {
+    fn open_hyperlink_uri(&mut self, uri: &str, ctx: &mut ViewContext<Self>) {
+        if self.open_swarm_link(uri, ctx) {
+            return;
+        }
         if url::Url::parse(uri).is_err() {
             return;
         }
@@ -27487,6 +27491,27 @@ impl TerminalView {
         }
     }
 
+    /// swarm-term: tells scripts (`swarm.on("focus")`) that this view's daemon
+    /// session now has the focus, once per change.
+    #[cfg(unix)]
+    fn swarm_report_focus(&self, ctx: &AppContext) {
+        static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+        let Some(id) = self.active_block_session_id().map(|id| id.as_u64()) else { return };
+        let Some((host, session)) = crate::swarm::sessions::SwarmSessions::as_ref(ctx).session_for(id) else { return };
+        {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.as_deref() == Some(session.id.as_str()) {
+                return;
+            }
+            *last = Some(session.id.clone());
+        }
+        let fields = serde_json::json!({
+            "title": session.display_name(),
+            "session_name": session.name,
+        });
+        warp_terminal::local_tty::daemon::send_app_event(host, "focus", Some(session.id.clone()), fields);
+    }
+
     /// swarm-term: the host this view's daemon session runs on, if it isn't this Mac.
     #[cfg(unix)]
     fn swarm_remote_host(&self, ctx: &AppContext) -> Option<String> {
@@ -28195,6 +28220,7 @@ impl TypedActionView for TerminalView {
             | SwarmCopyModeYank
             | SwarmCopyModeExit
             | SwarmSendPrefix(_)
+            | SwarmSendBytes(_)
             | SwarmResizeModeEnter
             | SwarmResizeModeExit
             | InsertMostRecentCommandCorrection
@@ -28744,6 +28770,17 @@ impl TypedActionView for TerminalView {
                 }
             }
             SwarmCopyModeExit => self.swarm_copy_mode_exit(ctx),
+            SwarmSendBytes(bytes) => {
+                if self.is_long_running() {
+                    self.write_to_pty(bytes.clone(), ctx);
+                } else if let [byte @ (0x01 | 0x02)] = bytes.as_slice() {
+                    let editor = self.input.as_ref(ctx).editor().clone();
+                    editor.update(ctx, |editor, ctx| match byte {
+                        0x01 => editor.move_to_line_start(ctx),
+                        _ => editor.move_left(false, ctx),
+                    });
+                }
+            }
             SwarmSendPrefix(byte) => {
                 if self.is_long_running() {
                     self.write_to_pty(vec![*byte], ctx);
@@ -28924,7 +28961,8 @@ impl TypedActionView for TerminalView {
                 }
             }
             HyperlinkClick(hyperlink) => {
-                self.open_hyperlink_uri(&hyperlink.url, ctx);
+                let url = hyperlink.url.clone();
+                self.open_hyperlink_uri(&url, ctx);
             }
             AttemptLoginGatedFeature => {
                 AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
@@ -30094,6 +30132,8 @@ impl View for TerminalView {
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
         if focus_ctx.is_self_focused() {
             self.maybe_report_focus_in(ctx);
+            #[cfg(unix)]
+            self.swarm_report_focus(ctx);
             ctx.dispatch_typed_action(&PaneGroupAction::HandleFocusChange);
 
             // Forward focus to the active SSH remote-server choice block so

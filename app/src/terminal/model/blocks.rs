@@ -2797,6 +2797,34 @@ impl BlockList {
             })
     }
 
+    /// swarm-term: a `swarm.link` rule's match at `point` (output and command grids).
+    pub fn pattern_link_at_point(
+        &self,
+        point: &WithinBlock<Point>,
+        patterns: &[regex::Regex],
+    ) -> Option<(usize, WithinBlock<Link>, Vec<Option<String>>)> {
+        let block_grid = match point.grid {
+            GridType::Output => self.blocks.get(point.block_index.0)?.output_grid(),
+            GridType::PromptAndCommand => self
+                .blocks
+                .get(point.block_index.0)?
+                .prompt_and_command_grid(),
+            GridType::Prompt | GridType::Rprompt => return None,
+        };
+        let (index, link, groups) = block_grid
+            .grid_handler
+            .pattern_link_at_point(point.inner, patterns)?;
+        Some((
+            index,
+            WithinBlock {
+                inner: link,
+                block_index: point.block_index,
+                grid: point.grid,
+            },
+            groups,
+        ))
+    }
+
     /// Like [`Self::url_at_point`] but for OSC 8 hyperlinks. Returns the
     /// contiguous span of cells around `point` that share a `HyperlinkId`,
     /// along with the URI those cells link to. The URI is owned by the

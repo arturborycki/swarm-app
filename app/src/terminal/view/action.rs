@@ -350,6 +350,8 @@ pub enum TerminalAction {
     SwarmCopyModeExit,
     /// The prefix key pressed twice: sends the prefix itself to the program (`Ctrl-B Ctrl-B`).
     SwarmSendPrefix(u8),
+    /// swarm-term: bytes for the program in the terminal (init.lua's `pane.send_key`).
+    SwarmSendBytes(Vec<u8>),
     /// Resize mode: the arrow keys resize the pane until Esc or Enter (`Ctrl-B r`).
     SwarmResizeModeEnter,
     SwarmResizeModeExit,
@@ -695,6 +697,7 @@ impl fmt::Debug for TerminalAction {
             SwarmCopyModeYank => f.write_str("SwarmCopyModeYank"),
             SwarmCopyModeExit => f.write_str("SwarmCopyModeExit"),
             SwarmSendPrefix(_) => f.write_str("SwarmSendPrefix"),
+            SwarmSendBytes(_) => f.write_str("SwarmSendBytes"),
             SwarmResizeModeEnter => f.write_str("SwarmResizeModeEnter"),
             SwarmResizeModeExit => f.write_str("SwarmResizeModeExit"),
             ToggleSnackbarInActivePane => write!(f, "ToggleSnackbarInActivePane"),

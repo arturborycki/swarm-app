@@ -291,6 +291,15 @@ impl AltScreen {
         self.grid_handler.url_at_point(*point)
     }
 
+    /// swarm-term: a `swarm.link` rule's match at `point`.
+    pub fn pattern_link_at_point(
+        &self,
+        point: &Point,
+        patterns: &[regex::Regex],
+    ) -> Option<(usize, Link, Vec<Option<String>>)> {
+        self.grid_handler.pattern_link_at_point(*point, patterns)
+    }
+
     /// OSC 8 hyperlink span at `point`, paired with its URI (owned, cloned
     /// out of the alt-screen's per-screen `HyperlinkRegistry`).
     pub fn hyperlink_at_point(&self, point: &Point) -> Option<(Link, String)> {

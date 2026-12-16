@@ -1230,6 +1230,10 @@ impl<'a> TabComponent<'a> {
                     .focused_session_view(ctx)
                     .and_then(|view| view.as_ref(ctx).last_completed_command_text());
                 let name = if has_custom_title { title } else { status.display_name() };
+                let name = match &status.badge {
+                    Some(badge) => format!("{name} · {badge}"),
+                    None => name,
+                };
                 (name, Some(status.detail(last_command)).filter(|detail| !detail.is_empty()))
             }
             _ => (title, None),

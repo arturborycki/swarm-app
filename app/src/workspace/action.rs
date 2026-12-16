@@ -168,6 +168,14 @@ pub enum WorkspaceAction {
     SwarmRestartSession(u64),
     /// swarm-term: compare this app with the latest published release.
     SwarmCheckForUpdates,
+    /// swarm-term: a key bound in init.lua, by its binding's index in the loaded configuration.
+    SwarmLuaKey(usize),
+    /// swarm-term: run a custom action from init.lua (`swarmctl do <name>`).
+    SwarmRunLuaAction(String),
+    /// swarm-term: run a custom action for a clicked `swarm.link` match (arguments as JSON).
+    SwarmRunLuaLink { name: String, args: String },
+    /// swarm-term: load init.lua again.
+    SwarmReloadLuaConfig,
     /// swarm-term: copy the app's, daemons' and updater's state for a bug report.
     SwarmCopyDebugInfo,
     /// swarm-term: have Claude Code and Codex report their state, here and on connected hosts.
@@ -1247,6 +1255,10 @@ impl WorkspaceAction {
             | SwarmRetryConnections
             | SwarmRestartSession(_)
             | SwarmCheckForUpdates
+            | SwarmLuaKey(_)
+            | SwarmRunLuaAction(_)
+            | SwarmRunLuaLink { .. }
+            | SwarmReloadLuaConfig
             | SwarmCopyDebugInfo
             | SwarmSetUpAgents
             | SwarmToggleMute

@@ -220,7 +220,7 @@ impl SyncDataSource for DataSource {
                     };
                     let Some(status) = sessions.status_for(warp_id) else { continue };
                     let Some(program) = status.program.clone() else { continue };
-                    if session.clients.is_empty() {
+                    if !daemon::is_open(session) {
                         continue;
                     }
                     items.push((
@@ -259,7 +259,7 @@ impl SyncDataSource for DataSource {
                             WorkspaceAction::SwarmReattach(crate::swarm::ReattachTab::watching(host.as_deref(), session)),
                         ));
                     }
-                    if !session.is_running() || !session.clients.is_empty() {
+                    if !session.is_running() || daemon::is_open(session) {
                         continue;
                     }
                     let tab = crate::swarm::ReattachTab::for_session(host.as_deref(), session);
