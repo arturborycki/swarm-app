@@ -1125,6 +1125,13 @@ fn on_shell_determined<S: TerminalSurface>(
             generated_session_id.as_u64().to_string().into(),
         );
     }
+    // Anything else (a running program) is shown as a command in progress.
+    #[cfg(unix)]
+    if reattach.is_some() && reattach_warp_id.is_none() && warpify_shell.is_none() {
+        use warp_terminal::local_tty::daemon;
+        daemon::mark_reattached(generated_session_id.as_u64());
+        env_vars.insert(daemon::REATTACH_UNMANAGED_ID_ENV.into(), generated_session_id.as_u64().to_string().into());
+    }
     manager
         .model()
         .lock()

@@ -217,7 +217,7 @@ impl SyncDataSource for DataSource {
                 // Open sessions whose programs report something, by state:
                 // typing "needs you" or "done" finds them.
                 for session in sessions.sessions_on(host.as_deref()) {
-                    let Some(warp_id) = session.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok())
+                    let Some(warp_id) = daemon::warp_session_id(session)
                     else {
                         continue;
                     };

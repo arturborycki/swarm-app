@@ -845,7 +845,7 @@ impl Workspace {
         session: &DaemonSession,
         ctx: &warpui::AppContext,
     ) -> Option<(usize, warpui::ViewHandle<crate::terminal::TerminalView>)> {
-        let warp_id = session.ui.get(daemon::META_SESSION_ID).and_then(|v| v.parse::<u64>().ok())?;
+        let warp_id = daemon::warp_session_id(session)?;
         self.tabs.iter().enumerate().find_map(|(index, tab)| {
             let view = tab
                 .pane_group
