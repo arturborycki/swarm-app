@@ -60,7 +60,8 @@ impl Workspace {
         self.show_swarm_new_agent = !self.show_swarm_new_agent;
         if self.show_swarm_new_agent {
             let folder = match self.swarm_focused_session(ctx) {
-                Some((None, session)) => session.cwd,
+                // Beside an agent's own worktree: another one starts from the repository.
+                Some((None, session)) => session.ui.get("agent.repo").cloned().or(session.cwd),
                 _ => None,
             };
             let folder = folder.or_else(|| std::env::var("HOME").ok());

@@ -12,24 +12,26 @@ use warp_core::ui::theme::color::internal_colors;
 use warp_core::ui::theme::{AnsiColorIdentifier, Fill, WarpTheme};
 use warp_terminal::local_tty::daemon;
 use warpui::elements::{
-    Border, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
+    Border, ChildView, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
     Element, Empty, Fill as ElementFill, Flex, Hoverable, MainAxisSize, MouseStateHandle, ParentElement, Radius,
-    ScrollbarWidth, Shrinkable, Text,
+    ScrollbarWidth, Shrinkable, Text, Wrap,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::platform::Cursor;
 use warpui::text_layout::ClipConfig;
-use warpui::{AppContext, Entity, SingletonEntity as _, TypedActionView, View, ViewContext};
+use warpui::{AppContext, Entity, SingletonEntity as _, TypedActionView, View, ViewContext, ViewHandle};
 
-use super::widgets::{ButtonStyle, button};
+use super::widgets::{ButtonStyle, button, small_button};
 use crate::appearance::Appearance;
+use crate::editor::{EditorOptions, EditorView, Event as EditorEvent, TextOptions};
 
 type Host = Option<String>;
 
 pub const WIDTH: f32 = 280.;
 const MAX_PANELS: usize = 8;
 const MAX_ITEMS: usize = 200;
-const MAX_BUTTONS: usize = 4;
+const MAX_BUTTONS: usize = 6;
+const MAX_INPUT: usize = 60_000;
 /// A panel whose script hasn't sent it for this long has lost its script.
 const STALE: Duration = Duration::from_secs(30);
 
@@ -61,6 +63,9 @@ pub struct Item {
 pub struct Button {
     pub id: String,
     pub label: String,
+    /// It asks for a line of text first; this is shown while that's empty.
+    #[serde(default)]
+    pub input: Option<String>,
 }
 
 struct Shown {
@@ -92,7 +97,10 @@ pub fn parse(args: &serde_json::Value) -> Result<(String, Option<Panel>), String
         i.text = clean(&i.text, 200);
         i.detail = i.detail.as_ref().map(|d| clean(d, 400)).filter(|d| !d.is_empty());
         i.buttons.truncate(MAX_BUTTONS);
-        i.buttons.iter_mut().for_each(|b| b.label = clean(&b.label, 24));
+        for b in &mut i.buttons {
+            b.label = clean(&b.label, 24);
+            b.input = b.input.as_ref().map(|t| clean(t, 80));
+        }
     }
     Ok((name.to_string(), Some(panel)))
 }
@@ -147,24 +155,72 @@ pub fn remove_everywhere(name: &str) {
 #[derive(Debug, Clone)]
 pub enum PanelsAction {
     Click { host: Host, panel: String, item: String, button: Option<String>, session: Option<String> },
+    /// A button that asks for text: shows the field, or takes it away again.
+    Ask { asked: Asked, placeholder: String },
     Hide,
+}
+
+/// The button a text is typed for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    pub host: Host,
+    pub panel: String,
+    pub item: String,
+    pub button: String,
+    pub session: Option<String>,
+}
+
+/// Tells the script of `panel` that `button` of `item` was clicked, with the text it asked for.
+pub fn clicked(host: Host, panel: &str, item: &str, button: Option<&str>, input: Option<&str>, session: Option<String>) {
+    let fields = serde_json::json!({ "panel": panel, "item": item, "button": button, "input": input });
+    daemon::send_app_event(host, "panel", session, fields);
 }
 
 pub enum PanelsEvent {
     ShowSession { host: Host, id: String },
+    /// The text was sent or called off: the keyboard goes back to the terminal.
+    Answered,
     Hide,
 }
 
 /// The column that shows every panel.
-#[derive(Default)]
 pub struct PanelsView {
+    field: ViewHandle<EditorView>,
+    asked: Option<Asked>,
     scroll: ClippedScrollStateHandle,
     mouse: RefCell<HashMap<String, MouseStateHandle>>,
 }
 
 impl PanelsView {
-    pub fn new(_: &mut ViewContext<Self>) -> Self {
-        Self::default()
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        let field = ctx.add_typed_action_view(|ctx| {
+            let text = TextOptions::ui_text(Some(12.), Appearance::as_ref(ctx));
+            EditorView::new(EditorOptions { text, soft_wrap: true, placeholder_soft_wrap: true, ..Default::default() }, ctx)
+        });
+        ctx.subscribe_to_view(&field, |me, _, event, ctx| match event {
+            EditorEvent::Enter | EditorEvent::CmdEnter => me.answer(ctx),
+            EditorEvent::Escape => me.stop_asking(ctx),
+            _ => {}
+        });
+        PanelsView { field, asked: None, scroll: Default::default(), mouse: Default::default() }
+    }
+
+    fn answer(&mut self, ctx: &mut ViewContext<Self>) {
+        let text: String = self.field.as_ref(ctx).buffer_text(ctx).trim().chars().take(MAX_INPUT).collect();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(a) = self.asked.take() {
+            clicked(a.host, &a.panel, &a.item, Some(&a.button), Some(&text), a.session);
+        }
+        self.stop_asking(ctx);
+    }
+
+    fn stop_asking(&mut self, ctx: &mut ViewContext<Self>) {
+        self.asked = None;
+        self.field.update(ctx, |e, ctx| e.clear_buffer(ctx));
+        ctx.emit(PanelsEvent::Answered);
+        ctx.notify();
     }
 
     fn mouse_for(&self, key: String) -> MouseStateHandle {
@@ -182,11 +238,20 @@ impl TypedActionView for PanelsView {
     fn handle_action(&mut self, action: &PanelsAction, ctx: &mut ViewContext<Self>) {
         match action {
             PanelsAction::Click { host, panel, item, button, session } => {
-                let fields = serde_json::json!({ "panel": panel, "item": item, "button": button });
-                daemon::send_app_event(host.clone(), "panel", session.clone(), fields);
+                clicked(host.clone(), panel, item, button.as_deref(), None, session.clone());
                 if let (None, Some(id)) = (button, session) {
                     ctx.emit(PanelsEvent::ShowSession { host: host.clone(), id: id.clone() });
                 }
+            }
+            PanelsAction::Ask { asked, .. } if self.asked.as_ref() == Some(asked) => self.stop_asking(ctx),
+            PanelsAction::Ask { asked, placeholder } => {
+                self.asked = Some(asked.clone());
+                self.field.update(ctx, |e, ctx| {
+                    e.clear_buffer(ctx);
+                    e.set_placeholder_text(placeholder.clone(), ctx);
+                });
+                ctx.focus(&self.field);
+                ctx.notify();
             }
             PanelsAction::Hide => ctx.emit(PanelsEvent::Hide),
         }
@@ -299,13 +364,37 @@ impl View for PanelsView {
                 .finish();
                 column.add_child(row);
                 if !item.buttons.is_empty() {
-                    let mut buttons = Flex::row().with_spacing(6.);
+                    let mut buttons = Wrap::row().with_spacing(5.).with_run_spacing(5.);
                     for (i, b) in item.buttons.iter().enumerate() {
                         let style = if i == 0 && item.buttons.len() > 1 { ButtonStyle::Primary } else { ButtonStyle::Plain };
                         let mouse = self.mouse_for(format!("{item_key}/{}", b.id));
-                        buttons.add_child(button(appearance, mouse, b.label.clone(), style, true, click(Some(b.id.clone()))));
+                        let action = match &b.input {
+                            Some(placeholder) => PanelsAction::Ask {
+                                asked: Asked {
+                                    host: host.clone(),
+                                    panel: name.clone(),
+                                    item: item.id.clone(),
+                                    button: b.id.clone(),
+                                    session: item.session.clone(),
+                                },
+                                placeholder: placeholder.clone(),
+                            },
+                            None => click(Some(b.id.clone())),
+                        };
+                        buttons.extend([small_button(appearance, mouse, b.label.clone(), style, action)]);
                     }
                     column.add_child(Container::new(buttons.finish()).with_padding_left(14.).with_padding_right(14.).with_padding_bottom(8.).finish());
+                }
+                if self.asked.as_ref().is_some_and(|a| a.host == host && a.panel == name && a.item == item.id) {
+                    let field = Container::new(ChildView::new(&self.field).finish())
+                        .with_background(internal_colors::fg_overlay_1(theme))
+                        .with_border(Border::all(1.).with_border_fill(theme.accent()))
+                        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+                        .with_uniform_padding(8.)
+                        .finish();
+                    let hint = Text::new_inline("Return sends, Esc cancels.", font, 11.).with_color(sub.into()).finish();
+                    let column_ = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch).with_spacing(4.).with_child(field).with_child(hint);
+                    column.add_child(Container::new(column_.finish()).with_padding_left(14.).with_padding_right(14.).with_padding_bottom(10.).finish());
                 }
             }
             column.add_child(
