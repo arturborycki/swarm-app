@@ -13433,7 +13433,7 @@ dependencies = [
 
 [[package]]
 name = "swarm-client"
-version = "0.1.19"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "swarm-proto",
@@ -13444,7 +13444,7 @@ dependencies = [
 
 [[package]]
 name = "swarm-proto"
-version = "0.1.19"
+version = "0.2.0"
 dependencies = [
  "libc",
  "postcard",
@@ -15440,7 +15440,7 @@ dependencies = [
 
 [[package]]
 name = "warp"
-version = "0.1.19"
+version = "0.2.0"
 dependencies = [
  "addr",
  "aha-reqwest-eventsource",
