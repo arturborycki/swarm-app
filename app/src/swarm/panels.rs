@@ -132,9 +132,16 @@ pub fn has(name: &str) -> bool {
     PANELS.lock().is_ok_and(|p| p.keys().any(|(host, n)| host.is_none() && n == name))
 }
 
-/// Whether this Mac's panel `name` is the only one.
+/// Whether every panel is called `name`, on this Mac or a host.
 pub fn only(name: &str) -> bool {
-    has(name) && PANELS.lock().is_ok_and(|p| p.len() == 1)
+    has(name) && PANELS.lock().is_ok_and(|p| p.keys().all(|(_, n)| n == name))
+}
+
+/// Removes the panel `name` of this Mac and of every host.
+pub fn remove_everywhere(name: &str) {
+    if let Ok(mut p) = PANELS.lock() {
+        p.retain(|(_, n), _| n != name);
+    }
 }
 
 #[derive(Debug, Clone)]

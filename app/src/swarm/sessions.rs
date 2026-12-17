@@ -755,6 +755,12 @@ impl SwarmSessions {
             .clone()
     }
 
+    /// The followed hosts where a session's program reports its state, as coding agents do.
+    pub fn hosts_with_reports(&self) -> Vec<String> {
+        let hosts: BTreeSet<&String> = self.statuses.iter().filter(|(_, st)| st.headline().is_some()).filter_map(|((host, _), _)| host.as_ref()).collect();
+        hosts.into_iter().cloned().collect()
+    }
+
     /// The remote hosts being followed, in name order.
     pub fn followed_hosts(&self) -> Vec<String> {
         self.by_host.keys().flatten().cloned().collect()

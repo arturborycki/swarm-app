@@ -143,7 +143,7 @@ fn the_app_knows_every_name_swarmctl_allows() {
         "client.mode.enter", "client.mode.exit", "client.mode.exit_all", "client.tab.close",
         "client.tab.goto", "client.tab.new", "client.tab.next", "client.tab.previous",
         "client.window.new", "config.reload", "font.bigger", "font.reset", "font.smaller",
-        "host.connect", "pane.clear", "pane.close", "pane.find", "pane.focus", "pane.navigate",
+        "host.connect", "pane.clear", "pane.close", "pane.find", "pane.focus", "pane.hints", "pane.navigate",
         "pane.next", "pane.open", "pane.prev", "pane.previous", "pane.rename", "pane.resize",
         "pane.send_key", "pane.split", "pane.zoom", "session.new", "session.open", "session.switch",
         "settings.open", "tab.close", "tab.goto", "tab.new", "tab.next", "tab.open", "tab.prev",

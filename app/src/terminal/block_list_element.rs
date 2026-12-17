@@ -72,7 +72,7 @@ use crate::settings::{
 };
 use crate::terminal::alt_screen::{should_intercept_mouse, should_intercept_scroll};
 use crate::terminal::block_list_viewport::AutoscrollBehavior;
-use crate::terminal::blockgrid_renderer::BlockGridParams;
+use crate::terminal::blockgrid_renderer::{BlockGridParams, painted_rows};
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
 use crate::terminal::model::block::{Block, BlockSection, TranscriptScope};
 use crate::terminal::model::blocks::{
@@ -730,6 +730,8 @@ pub struct BlockListElement {
 
     /// Information about blocks and AI blocks used to render blocklist AI-specific decoration.
     ai_render_context: Rc<RefCell<BlocklistAIRenderContext>>,
+    /// swarm-term: what's on screen, for keyboard hints, and their labels.
+    swarm_hints: crate::swarm::hints::ScreenHandle,
 
     /// The last laid out size of the input view.
     input_size_at_last_frame: Vector2F,
@@ -969,6 +971,7 @@ impl BlockListElement {
             horizontal_clipped_scroll_state: terminal_view_render_context
                 .horizontal_clipped_scroll_state,
             ai_render_context: terminal_view_render_context.ai_render_context,
+            swarm_hints: terminal_view_render_context.swarm_hints,
             input_size_at_last_frame,
             block_footer_elements: HashMap::new(),
             cursor_hint_text_element,
@@ -2514,6 +2517,7 @@ impl BlockListElement {
         cursor_hint_text: Option<&mut Box<dyn Element>>,
         image_metadata: &HashMap<u32, StoredImageMetadata>,
         transcript_scope: &TranscriptScope,
+        swarm_hints: &crate::swarm::hints::ScreenHandle,
         ctx: &mut PaintContext,
         app: &AppContext,
     ) {
@@ -2632,6 +2636,13 @@ impl BlockListElement {
                 ctx,
                 app,
             );
+            swarm_hints.borrow_mut().paint(
+                crate::swarm::hints::Grid::Command(block_index.0),
+                painted_rows(block.prompt_and_command_grid(), command_origin, element_origin, block_grid_params),
+                command_origin,
+                &block_grid_params.grid_render_params,
+                ctx,
+            );
 
             // Only render the cursor in the command grid if the command grid is active and if it's
             // long running. This is to avoid jitter where a cursor just flickers while the pty is
@@ -2730,6 +2741,13 @@ impl BlockListElement {
                 image_metadata,
                 ctx,
                 app,
+            );
+            swarm_hints.borrow_mut().paint(
+                crate::swarm::hints::Grid::Output(block_index.0),
+                painted_rows(block.output_grid(), *grid_origin, viewport_origin, block_grid_params),
+                *grid_origin,
+                &block_grid_params.grid_render_params,
+                ctx,
             );
 
             if block.is_output_cursor_visible()
@@ -3741,6 +3759,7 @@ impl Element for BlockListElement {
         self.bounds = Some(element_bounds);
         self.origin = Some(Point::from_vec2f(origin, ctx.scene.z_index()));
 
+        self.swarm_hints.borrow_mut().clear();
         let model = self.model.lock();
         let viewport = self.viewport_state_after_layout(model.block_list());
         let size = self.size_info;
@@ -4103,6 +4122,7 @@ impl Element for BlockListElement {
                         self.cursor_hint_text_element.as_mut(),
                         &model.image_id_to_metadata,
                         transcript_scope,
+                        &self.swarm_hints,
                         ctx,
                         app,
                     );

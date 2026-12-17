@@ -814,7 +814,7 @@ mod tests;
 
 /// swarm-term: the URI a `swarm.link` match is highlighted with; opening it
 /// asks the rule again (`open_swarm_link`).
-fn swarm_link_uri(index: usize, groups: &[Option<String>]) -> String {
+pub(super) fn swarm_link_uri(index: usize, groups: &[Option<String>]) -> String {
     let payload = serde_json::json!({ "rule": index, "groups": groups });
     format!("swarm-link:{}", urlencoding::encode(&payload.to_string()))
 }

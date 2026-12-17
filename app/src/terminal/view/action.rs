@@ -348,6 +348,10 @@ pub enum TerminalAction {
     SwarmCopyModeSearch,
     SwarmCopyModeYank,
     SwarmCopyModeExit,
+    /// swarm-term: a letter of a hint's label; uppercase copies.
+    SwarmHintKey(char),
+    SwarmHintBackspace,
+    SwarmHintsEnd,
     /// The prefix key pressed twice: sends the prefix itself to the program (`Ctrl-B Ctrl-B`).
     SwarmSendPrefix(u8),
     /// swarm-term: bytes for the program in the terminal (init.lua's `pane.send_key`).
@@ -696,6 +700,9 @@ impl fmt::Debug for TerminalAction {
             SwarmCopyModeSearch => f.write_str("SwarmCopyModeSearch"),
             SwarmCopyModeYank => f.write_str("SwarmCopyModeYank"),
             SwarmCopyModeExit => f.write_str("SwarmCopyModeExit"),
+            SwarmHintKey(_) => f.write_str("SwarmHintKey"),
+            SwarmHintBackspace => f.write_str("SwarmHintBackspace"),
+            SwarmHintsEnd => f.write_str("SwarmHintsEnd"),
             SwarmSendPrefix(_) => f.write_str("SwarmSendPrefix"),
             SwarmSendBytes(_) => f.write_str("SwarmSendBytes"),
             SwarmResizeModeEnter => f.write_str("SwarmResizeModeEnter"),

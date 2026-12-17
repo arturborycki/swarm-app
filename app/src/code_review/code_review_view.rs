@@ -1518,7 +1518,9 @@ impl CodeReviewView {
             targets.push(DiffTarget::new(
                 main_entry.name.clone(),
                 DiffMode::MainBranch,
-                matches!(current_mode, DiffMode::MainBranch),
+                // swarm-term: an agent's work is compared with the local main, by name.
+                matches!(&current_mode, DiffMode::MainBranch)
+                    || matches!(&current_mode, DiffMode::OtherBranch(name) if *name == main_entry.name),
             ));
         }
 

@@ -9,6 +9,7 @@
 pub mod board;
 #[cfg(unix)]
 pub mod connect;
+pub mod hints;
 
 /// The focused pane's session (its Warp session id and name) for Go to Anything's "Rename pane
 /// to …" row. Set when Rename Pane… opens the palette.
@@ -75,6 +76,8 @@ pub mod debug_info;
 #[cfg(target_os = "macos")]
 pub mod install;
 pub mod look;
+#[cfg(unix)]
+pub mod new_agent;
 #[cfg(unix)]
 pub mod notify;
 #[cfg(unix)]

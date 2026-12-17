@@ -63,6 +63,8 @@ pub struct AltScreenElement {
     bounds: Option<RectF>,
     origin: Option<UiPoint>,
     highlighted_url: Option<Link>,
+    /// swarm-term: what's on screen, for keyboard hints, and their labels.
+    swarm_hints: crate::swarm::hints::ScreenHandle,
     link_tool_tip: Option<Link>,
     grid_render_params: GridRenderParams,
 
@@ -127,6 +129,7 @@ impl AltScreenElement {
             origin: None,
             hovered_secret: terminal_view_render_context.hovered_secret,
             highlighted_url,
+            swarm_hints: terminal_view_render_context.swarm_hints,
             link_tool_tip,
             pane_state: terminal_view_render_context.pane_state,
             active_session_state: terminal_view_render_context.active_session_state,
@@ -792,6 +795,18 @@ impl Element for AltScreenElement {
             ctx,
             app,
         );
+
+        {
+            let mut hints = self.swarm_hints.borrow_mut();
+            hints.clear();
+            hints.paint(
+                crate::swarm::hints::Grid::FullScreen,
+                start_row.floor() as usize..end_row.ceil() as usize,
+                adjusted_grid_origin,
+                &self.grid_render_params,
+                ctx,
+            );
+        }
 
         if let Some(cli_subagent_view) = &mut self.cli_subagent_view {
             ctx.scene.start_layer(ClipBounds::ActiveLayer);

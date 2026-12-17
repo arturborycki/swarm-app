@@ -10,9 +10,12 @@ use warpui::keymap::macros::*;
 use warpui::keymap::{BindingDescription, EditableBinding, FixedBinding, Keystroke, Trigger};
 use warpui::{SingletonEntity, ViewContext};
 
-use super::Workspace;
+use super::{CodeReviewPaneContext, Workspace};
 use super::swarm_tools::swarmctl_command;
+use crate::code::buffer_location::LocalOrRemotePath;
 use crate::code::editor_management::CodeSource;
+use crate::code_review::diff_state::DiffMode;
+use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
 use crate::swarm::lua_config::{self, AppRequest, Config, Loaded, Target};
 use crate::swarm::{board, notify, panels};
 use crate::swarm::sessions::SwarmSessions;
@@ -63,7 +66,7 @@ impl Workspace {
     pub(super) fn schedule_swarm_lua_poll(&mut self, ctx: &mut ViewContext<Self>) {
         self.swarm_reload_lua_config(false, ctx);
         self.swarm_show_held_notifications(ctx);
-        board::keep_up(|| swarmctl_command(None));
+        self.swarm_keep_board_up(ctx);
         if panels::prune() {
             ctx.notify();
         }
@@ -746,6 +749,19 @@ impl Workspace {
                     self.swarm_restore_focus(before, ctx);
                 }
             }
+            AppRequest::Review { path, base } => {
+                match (shown, session) {
+                    (Some((index, view)), _) => {
+                        self.activate_tab(index, ctx);
+                        ctx.focus(&view);
+                    }
+                    (None, Some(session)) => {
+                        self.add_swarm_tab(&crate::swarm::ReattachTab::for_session(host.as_deref(), &session), ctx);
+                    }
+                    (None, None) => {}
+                }
+                self.swarm_review(path, base, ctx);
+            }
             AppRequest::Focus => match (shown, session) {
                 (Some((index, view)), _) => {
                     self.activate_tab(index, ctx);
@@ -830,6 +846,38 @@ impl Workspace {
         }
     }
 
+    /// Opens code review in the active tab on the repository at `path`, against `base`.
+    fn swarm_review(&mut self, path: std::path::PathBuf, base: String, ctx: &mut ViewContext<Self>) {
+        let repo = LocalOrRemotePath::Local(path.canonicalize().unwrap_or(path));
+        let model = self
+            .working_directories_model
+            .update(ctx, |model, ctx| model.get_or_create_diff_state_model(repo.clone(), None, ctx));
+        let Some(model) = model else {
+            self.swarm_alert("Nothing to review", "That folder isn't a git repository any more.", ctx);
+            return;
+        };
+        // Always against the local branch: "main" as a mode of its own is the one on origin.
+        model.update(ctx, |model, ctx| model.set_diff_mode(DiffMode::OtherBranch(base), false, true, None, ctx));
+        let context = CodeReviewPaneContext { repo_path: Some(repo), diff_state_model: model };
+        let pane_group = self.active_tab_pane_group().clone();
+        self.open_right_panel(&context, &pane_group, CodeReviewPaneEntrypoint::RightPanel, None, ctx);
+    }
+
+    pub(super) fn swarm_turn_board_on(&mut self, ctx: &mut ViewContext<Self>) {
+        board::turn_on();
+        self.swarm_keep_board_up(ctx);
+        self.show_swarm_panels = true;
+    }
+
+    fn swarm_keep_board_up(&self, ctx: &mut ViewContext<Self>) {
+        let hosts = SwarmSessions::as_ref(ctx).hosts_with_reports();
+        board::keep_up(hosts, |host| {
+            let mut command = swarmctl_command(host)?;
+            command.env_remove("SWARM_SESSION_ID");
+            Some(command)
+        });
+    }
+
     /// View → Agent Board. A board that a script of the user's shows is only shown or hidden.
     pub(super) fn swarm_toggle_agent_board(&mut self, ctx: &mut ViewContext<Self>) {
         match (board::is_on(), panels::has(board::PANEL)) {
@@ -837,13 +885,12 @@ impl Workspace {
             (_, true) if !self.show_swarm_panels => self.show_swarm_panels = true,
             (true, _) => {
                 board::turn_off();
-                panels::set(None, board::PANEL.to_string(), None);
+                panels::remove_everywhere(board::PANEL);
                 self.show_swarm_panels &= panels::any();
             }
             (false, true) => self.show_swarm_panels = false,
             (false, false) => {
-                board::turn_on(|| swarmctl_command(None));
-                self.show_swarm_panels = true;
+                self.swarm_turn_board_on(ctx);
             }
         }
         self.swarm_panels.update(ctx, |_, ctx| ctx.notify());

@@ -133,6 +133,8 @@ pub enum WorkspaceAction {
     SwarmReattach(crate::swarm::ReattachTab),
     /// swarm-term: show (or hide) the connect sheet.
     SwarmShowConnect,
+    /// swarm-term: show or hide the New Agent sheet.
+    SwarmNewAgent,
     /// swarm-term: shows the session(s) of tab `tab_index` beside the active
     /// tab's, split on the side `direction`; the tab they leave closes.
     SwarmSplitWithTab {
@@ -158,6 +160,8 @@ pub enum WorkspaceAction {
     SwarmInsertPath,
     /// swarm-term: copy mode in the focused session (keyboard selection).
     SwarmCopyMode,
+    /// swarm-term: labels links, paths and commits on screen, to open or copy one by typing.
+    SwarmHints,
     /// swarm-term: preview the selected path with Quick Look (or open a
     /// selected link).
     SwarmQuickLook,
@@ -1248,6 +1252,7 @@ impl WorkspaceAction {
             | SwarmShowPicker
             | SwarmReattach(_)
             | SwarmShowConnect
+            | SwarmNewAgent
             | SwarmConnectHost(_)
             | SwarmNewSession { .. }
             | SwarmNewSessionIn { .. }
@@ -1257,6 +1262,7 @@ impl WorkspaceAction {
             | SwarmOpenPort { .. }
             | SwarmInsertPath
             | SwarmCopyMode
+            | SwarmHints
             | SwarmQuickLook
             | SwarmRetryConnections
             | SwarmRestartSession(_)

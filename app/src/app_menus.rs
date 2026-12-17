@@ -324,6 +324,7 @@ fn make_new_file_menu(ctx: &AppContext) -> Menu {
             MenuItem::Separator,
             // ⇧⌘K (DESIGN §9b) clears lines in the input editor and ⌃⌘K opens
             // the keyboard shortcuts; ⌃⌘H (host) is free.
+            swarm_workspace_item_with_key("New Agent…", WorkspaceAction::SwarmNewAgent, Some("ctrl-cmd-a")),
             swarm_workspace_item_with_key("Connect to Host…", WorkspaceAction::SwarmShowConnect, Some("ctrl-cmd-h")),
             MenuItem::Separator,
             swarm_workspace_item("Start Layout…", WorkspaceAction::SwarmChooseLayout),
@@ -661,6 +662,7 @@ fn make_new_tab_menu(ctx: &AppContext) -> Menu {
                 swarm_workspace_item_with_key("Copy Mode", WorkspaceAction::SwarmCopyMode, Some("cmd-shift-X")),
                 swarm_workspace_item_with_key("Go to Directory…", WorkspaceAction::SwarmChooseDirectory, Some("cmd-shift-G")),
                 swarm_workspace_item_with_key("Find in All Sessions…", WorkspaceAction::SwarmFindInAllSessions, Some("cmd-shift-F")),
+                swarm_workspace_item_with_key("Open or Copy by Key", WorkspaceAction::SwarmHints, Some("cmd-shift-H")),
                 swarm_workspace_item_with_key("Insert Path…", WorkspaceAction::SwarmInsertPath, Some("cmd-shift-I")),
                 swarm_workspace_item_with_key("Quick Look Selection", WorkspaceAction::SwarmQuickLook, Some("cmd-shift-Y")),
             ],

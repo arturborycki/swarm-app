@@ -233,6 +233,16 @@ pub struct PossiblePath {
     pub range: RangeInclusive<Point>,
 }
 
+/// swarm-term: a displayed row as text, for keyboard hints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SwarmTextRow {
+    pub row: usize,
+    /// Each character's column, and the address if it's in a link the program made.
+    pub cells: Vec<(usize, char, Option<String>)>,
+    /// The line goes on in the next row.
+    pub wraps: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub range: RangeInclusive<Point>,
@@ -906,6 +916,32 @@ impl GridHandler {
             }
             Some(url)
         }
+    }
+
+    /// swarm-term: the displayed row `row` as text, for keyboard hints. `None` past the end.
+    pub fn swarm_text_row(&self, row: usize) -> Option<SwarmTextRow> {
+        if self.displayed_output_rows().is_some_and(|rows| rows.count() <= row) {
+            return None;
+        }
+        let original = self.maybe_translate_point_from_displayed_to_original(Point { row, col: 0 }).row;
+        let line = self.row(original)?;
+        let mut cells = Vec::new();
+        for col in 0..line.line_length() {
+            let Some(cell) = line.get(col) else { break };
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let uri = cell
+                .hyperlink_id()
+                .filter(|_| FeatureFlag::OscHyperlinks.is_enabled())
+                .and_then(|id| self.hyperlink_registry.get(id))
+                .map(|link| link.uri.to_string());
+            // An empty cell is a gap, not the end of the text.
+            cells.push((col, if cell.c == '\0' { ' ' } else { cell.c }, uri));
+        }
+        // A filter can leave out the row that a line goes on in.
+        let wraps = !self.has_displayed_output() && self.row_wraps(original);
+        Some(SwarmTextRow { row, cells, wraps })
     }
 
     /// swarm-term: the first of `patterns` (init.lua's `swarm.link` rules) with a
