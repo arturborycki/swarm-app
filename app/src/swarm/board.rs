@@ -3,12 +3,17 @@
 //! long as it's on, and has it on again at the next launch.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use warp_terminal::local_tty::daemon;
+use warp_terminal::local_tty::daemon::{self, DaemonSession};
+
+use super::sessions::SwarmSessions;
+use crate::ai::agent::AgentReviewCommentBatch;
+use crate::terminal::CLIAgent;
+use crate::terminal::cli_agent::build_review_prompt;
 
 /// The panel `swarm.agent.board()` draws.
 pub const PANEL: &str = "agents";
@@ -45,6 +50,46 @@ impl Running {
     fn due(&mut self, now: Instant, retry: Duration) -> bool {
         let running = self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
         !running && self.started.is_none_or(|at| now.duration_since(at) >= retry)
+    }
+}
+
+/// The agent that works in the git worktree at `path` on this Mac, to send review comments to.
+pub struct Reviewed {
+    pub session: String,
+    pub agent: CLIAgent,
+    /// The branch its work is compared with.
+    base: Option<String>,
+}
+
+/// There's one only while the board is shown: it passes the comments on.
+pub fn reviewed(path: &Path, sessions: &SwarmSessions) -> Option<Reviewed> {
+    if !super::panels::has(PANEL) {
+        return None;
+    }
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let path = real(path);
+    let running = |s: &&DaemonSession| matches!(s.state, daemon::SessionState::Running);
+    let s = sessions.sessions_on(None).iter().filter(running).find(|s| s.ui.get("agent.worktree").is_some_and(|w| real(Path::new(w)) == path))?;
+    let agent = match s.ui.get("agent").map(String::as_str) {
+        Some("claude") => CLIAgent::Claude,
+        Some("codex") => CLIAgent::Codex,
+        Some("gemini") => CLIAgent::Gemini,
+        Some("opencode") => CLIAgent::OpenCode,
+        _ => CLIAgent::Unknown,
+    };
+    Some(Reviewed { session: s.id.clone(), agent, base: s.ui.get("agent.base").cloned() })
+}
+
+impl Reviewed {
+    /// Sends `review` as one message, through the board, which knows whether the agent is there
+    /// to read it and says so if it isn't.
+    pub fn send(&self, review: &AgentReviewCommentBatch) {
+        let mut text = build_review_prompt(review);
+        if let Some(base) = &self.base {
+            // What was reviewed is all of its work, commits included.
+            text = text.replace("`git diff` (or `git diff HEAD`)", &format!("`git diff {base}...`"));
+        }
+        super::panels::clicked(None, PANEL, &self.session, Some("reply"), Some(&text), Some(self.session.clone()));
     }
 }
 

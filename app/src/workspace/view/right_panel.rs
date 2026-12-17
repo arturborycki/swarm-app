@@ -1295,6 +1295,15 @@ impl RightPanelView {
         Some(code_review_view)
     }
 
+    /// swarm-term: the agent whose worktree `repo` is.
+    #[cfg(unix)]
+    fn swarm_reviewed(repo: &LocalOrRemotePath, ctx: &AppContext) -> Option<crate::swarm::board::Reviewed> {
+        match repo {
+            LocalOrRemotePath::Local(path) => crate::swarm::board::reviewed(path, crate::swarm::sessions::SwarmSessions::as_ref(ctx)),
+            LocalOrRemotePath::Remote(_) => None,
+        }
+    }
+
     /// Routes review comments to the best available terminal.
     /// Tries the preferred terminal first, then falls back to other terminals
     /// in the same repo working directory.
@@ -1305,6 +1314,21 @@ impl RightPanelView {
         repo_path: &LocalOrRemotePath,
         ctx: &mut ViewContext<Self>,
     ) {
+        // swarm-term: an agent's work in its worktree: the comments are for that agent, wherever
+        // its tab is.
+        #[cfg(unix)]
+        if let Some(agent) = Self::swarm_reviewed(repo_path, ctx) {
+            let files = comments.comments.iter().filter_map(|c| c.target.absolute_file_path().map(LocalOrRemotePath::display_path));
+            let result = ReviewSubmissionResult::Success {
+                comment_count: comments.comments.len(),
+                file_count: files.collect::<std::collections::HashSet<_>>().len(),
+                destination: CodeReviewContextDestination::Pty,
+            };
+            agent.send(&comments);
+            code_review_view.update(ctx, |view, ctx| view.handle_review_submission_result(result, ctx));
+            return;
+        }
+
         let Some(pane_group) = &self.active_pane_group else {
             code_review_view.update(ctx, |view, ctx| {
                 view.handle_review_submission_result(ReviewSubmissionResult::Error, ctx);
@@ -1662,6 +1686,12 @@ impl RightPanelView {
             });
             return;
         };
+
+        #[cfg(unix)]
+        if let Some(agent) = Self::swarm_reviewed(&repo_path, ctx) {
+            code_review_view.update(ctx, |view, ctx| view.set_review_destination(ReviewDestination::Cli(agent.agent), ctx));
+            return;
+        }
 
         let Some(pane_group) = &self.active_pane_group else {
             code_review_view.update(ctx, |view, ctx| {

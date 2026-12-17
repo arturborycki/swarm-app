@@ -917,6 +917,7 @@ impl Workspace {
                 me.show_swarm_panels = false;
                 ctx.notify();
             }
+            panels::PanelsEvent::Answered => me.focus_active_tab(ctx),
             panels::PanelsEvent::ShowSession { host, id } => {
                 let msg = daemon::AppMsg {
                     kind: daemon::AppMsgKind::Action,

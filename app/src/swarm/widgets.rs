@@ -30,6 +30,30 @@ pub fn button<A: warpui::Action + Clone>(
     enabled: bool,
     action: A,
 ) -> Box<dyn Element> {
+    sized(appearance, mouse, label, style, enabled, action, (12., 12., 6.))
+}
+
+/// A `button` for where several share little room, such as a panel's items.
+pub fn small_button<A: warpui::Action + Clone>(
+    appearance: &Appearance,
+    mouse: MouseStateHandle,
+    label: String,
+    style: ButtonStyle,
+    action: A,
+) -> Box<dyn Element> {
+    sized(appearance, mouse, label, style, true, action, (11., 8., 3.))
+}
+
+/// `size`: the text's, and the room beside and above it.
+fn sized<A: warpui::Action + Clone>(
+    appearance: &Appearance,
+    mouse: MouseStateHandle,
+    label: String,
+    style: ButtonStyle,
+    enabled: bool,
+    action: A,
+    (text, beside, above): (f32, f32, f32),
+) -> Box<dyn Element> {
     let theme = appearance.theme();
     let font = appearance.ui_font_family();
     let accent = theme.accent();
@@ -50,7 +74,7 @@ pub fn button<A: warpui::Action + Clone>(
             ),
         };
         Container::new(
-            Text::new_inline(label.clone(), font, 12.)
+            Text::new_inline(label.clone(), font, text)
                 .with_color(color.into())
                 .with_style(Properties::default().weight(Weight::Semibold))
                 .finish(),
@@ -58,10 +82,10 @@ pub fn button<A: warpui::Action + Clone>(
         .with_background(background)
         .with_border(Border::all(1.).with_border_fill(border))
         .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
-        .with_padding_left(12.)
-        .with_padding_right(12.)
-        .with_padding_top(6.)
-        .with_padding_bottom(6.)
+        .with_padding_left(beside)
+        .with_padding_right(beside)
+        .with_padding_top(above)
+        .with_padding_bottom(above)
         .finish()
     });
     if enabled {

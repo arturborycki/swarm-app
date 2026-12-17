@@ -31,14 +31,17 @@ pub struct Request {
     pub task: String,
     pub folder: PathBuf,
     pub name: Option<String>,
-    pub agent: &'static str,
+    /// Several work on the same task, each in a worktree of its own.
+    pub agents: Vec<&'static str>,
     pub worktree: bool,
+    /// Start it when fewer agents are working, rather than now.
+    pub queue: bool,
 }
 
 impl Request {
     /// The arguments of `swarmctl` that start it.
     pub fn args(&self) -> Vec<String> {
-        let mut args = vec!["agent".to_string(), "--agent".into(), self.agent.into(), "--focus".into()];
+        let mut args = vec!["agent".to_string(), "--agent".into(), self.agents.join(","), if self.queue { "--queue" } else { "--focus" }.into()];
         if let Some(name) = &self.name {
             args.extend(["--name".into(), name.clone()]);
         }
@@ -60,6 +63,7 @@ pub enum SwarmNewAgentEvent {
 pub enum SwarmNewAgentAction {
     Agent(&'static str),
     ToggleWorktree,
+    Queue,
     Start,
     Cancel,
 }
@@ -68,7 +72,7 @@ pub struct SwarmNewAgent {
     task: ViewHandle<EditorView>,
     folder: ViewHandle<EditorView>,
     name: ViewHandle<EditorView>,
-    agent: &'static str,
+    agents: Vec<&'static str>,
     worktree: bool,
     /// Whether the folder is in a git repository: only then can there be a worktree.
     in_repository: bool,
@@ -122,7 +126,7 @@ impl SwarmNewAgent {
         let name = line("Made from the task", ctx);
         for field in [&task, &folder, &name] {
             ctx.subscribe_to_view(field, |me, _, event, ctx| match event {
-                EditorEvent::Enter | EditorEvent::CmdEnter => me.start(ctx),
+                EditorEvent::Enter | EditorEvent::CmdEnter => me.start(false, ctx),
                 EditorEvent::Escape => ctx.emit(SwarmNewAgentEvent::Close),
                 EditorEvent::Edited(_) => {
                     me.error = None;
@@ -136,7 +140,7 @@ impl SwarmNewAgent {
             task,
             folder,
             name,
-            agent: AGENTS[0].0,
+            agents: vec![AGENTS[0].0],
             worktree: true,
             in_repository: false,
             starting: false,
@@ -171,7 +175,12 @@ impl SwarmNewAgent {
         self.in_repository = in_repository(&folder(&self.folder.as_ref(ctx).buffer_text(ctx)));
     }
 
-    fn start(&mut self, ctx: &mut ViewContext<Self>) {
+    /// Whether it's to work in a worktree: several agents always do.
+    fn in_worktree(&self) -> bool {
+        self.in_repository && (self.worktree || self.agents.len() > 1)
+    }
+
+    fn start(&mut self, queue: bool, ctx: &mut ViewContext<Self>) {
         if self.starting {
             return;
         }
@@ -181,13 +190,15 @@ impl SwarmNewAgent {
             Some("Say what the agent should do.".into())
         } else if !dir.is_dir() {
             Some("There's no such folder on this Mac.".into())
+        } else if self.agents.len() > 1 && !self.in_repository {
+            Some("Two agents on one task each need a git worktree, and that folder isn't in a repository. Choose one agent.".into())
         } else {
             None
         };
         if self.error.is_none() {
             self.starting = true;
-            let worktree = self.worktree && self.in_repository;
-            ctx.emit(SwarmNewAgentEvent::Start(Request { task, folder: dir, name, agent: self.agent, worktree }));
+            let worktree = self.in_worktree();
+            ctx.emit(SwarmNewAgentEvent::Start(Request { task, folder: dir, name, agents: self.agents.clone(), worktree, queue }));
         }
         ctx.notify();
     }
@@ -206,9 +217,17 @@ impl TypedActionView for SwarmNewAgent {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
-            SwarmNewAgentAction::Agent(agent) => self.agent = agent,
+            SwarmNewAgentAction::Agent(agent) => {
+                // At least one stays chosen; in the order shown.
+                let on = |id: &&str| if id == agent { !self.agents.contains(id) } else { self.agents.contains(id) };
+                let chosen: Vec<_> = AGENTS.iter().map(|(id, _)| *id).filter(on).collect();
+                if !chosen.is_empty() {
+                    self.agents = chosen;
+                }
+            }
             SwarmNewAgentAction::ToggleWorktree => self.worktree = !self.worktree,
-            SwarmNewAgentAction::Start => self.start(ctx),
+            SwarmNewAgentAction::Start => self.start(false, ctx),
+            SwarmNewAgentAction::Queue => self.start(true, ctx),
             SwarmNewAgentAction::Cancel => ctx.emit(SwarmNewAgentEvent::Close),
         }
         ctx.notify();
@@ -278,11 +297,12 @@ impl View for SwarmNewAgent {
 
         let mut agents = Flex::row().with_spacing(18.);
         for (id, label) in AGENTS {
-            let on = self.agent == *id;
-            let icon = if on { Icon::CircleFilled } else { Icon::CircleRing };
+            let on = self.agents.contains(id);
+            let icon = if on { Icon::Check } else { Icon::CircleRing };
             agents.add_child(choice(format!("agent:{id}"), icon, on, label.to_string(), Some(SwarmNewAgentAction::Agent(id))));
         }
-        let on = self.worktree && self.in_repository;
+        let several = self.agents.len() > 1;
+        let on = self.in_worktree();
         let worktree = Flex::column()
             .with_spacing(4.)
             .with_child(choice(
@@ -290,11 +310,13 @@ impl View for SwarmNewAgent {
                 if on { Icon::Check } else { Icon::CircleRing },
                 on,
                 "Work in a git worktree of its own".into(),
-                self.in_repository.then_some(SwarmNewAgentAction::ToggleWorktree),
+                (self.in_repository && !several).then_some(SwarmNewAgentAction::ToggleWorktree),
             ))
             .with_child(wrapped(
                 if !self.in_repository {
                     "That folder isn't in a git repository: the agent works in the folder itself.".into()
+                } else if several {
+                    "Each works on the task in its own worktree. Compare them on the agent board and keep the better one.".into()
                 } else if on {
                     "Your files stay as they are. Review and merge its work from the agent board when it's done.".into()
                 } else {
@@ -328,13 +350,20 @@ impl View for SwarmNewAgent {
                     .finish(),
             );
         }
-        let label = if self.starting { "Starting…" } else { "Start Agent" };
+        let label = if self.starting {
+            "Starting…"
+        } else if several {
+            "Start Agents"
+        } else {
+            "Start Agent"
+        };
         body.add_child(
             Flex::row()
                 .with_main_axis_size(MainAxisSize::Max)
                 .with_main_axis_alignment(MainAxisAlignment::End)
                 .with_spacing(8.)
                 .with_child(button(appearance, self.mouse_for("cancel"), "Cancel".into(), ButtonStyle::Plain, true, SwarmNewAgentAction::Cancel))
+                .with_child(button(appearance, self.mouse_for("queue"), "Add to Queue".into(), ButtonStyle::Plain, !self.starting, SwarmNewAgentAction::Queue))
                 .with_child(button(appearance, self.mouse_for("start"), label.into(), ButtonStyle::Primary, !self.starting, SwarmNewAgentAction::Start))
                 .finish(),
         );
@@ -373,12 +402,14 @@ mod tests {
 
     #[test]
     fn a_request_becomes_a_command() {
-        let mut r = Request { task: "--fix it".into(), folder: "/src".into(), name: None, agent: "claude", worktree: true };
+        let mut r = Request { task: "--fix it".into(), folder: "/src".into(), name: None, agents: vec!["claude"], worktree: true, queue: false };
         assert_eq!(r.args(), ["agent", "--agent", "claude", "--focus", "--", "--fix it"]);
         r.name = clean_name(" fix the/login! ");
         r.worktree = false;
         assert_eq!(r.args()[4..], ["--name", "fix-the-login", "--here", "--", "--fix it"]);
         assert_eq!(clean_name(" ! "), None);
+        (r.agents, r.queue) = (vec!["claude", "codex"], true);
+        assert_eq!(r.args()[..4], ["agent", "--agent", "claude,codex", "--queue"]);
     }
 
     #[test]
