@@ -6,6 +6,11 @@ you, and test, review and merge their work. Every tab is a persistent session
 owned by a background daemon, on your Mac or on servers over SSH. Download, demo
 and docs: [swarm-term.com](https://swarm-term.com).
 
+There's also [Swarm for iPad](https://swarm-term.com/ipad/)
+([SwarmTerm on the App Store](https://apps.apple.com/app/swarmterm/id6848815615)):
+your coding agents and sessions from an iPad, over SSH. Its source is in
+[arturborycki/swarm-term](https://github.com/arturborycki/swarm-term) under `ios/`.
+
 This repository is a fork of [Warp](https://github.com/warpdotdev/warp)'s
 open-source terminal. Swarm reuses Warp's terminal model, blocks, input editor
 and renderer, and adds its own session UI, branding and the connection to its
