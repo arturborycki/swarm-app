@@ -23,7 +23,7 @@ use crate::editor::{EditorOptions, EditorView, Event as EditorEvent, SingleLineE
 
 const WIDTH: f32 = 560.;
 const TASK_HEIGHT: f32 = 110.;
-const AGENTS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
+const AGENTS: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("pi", "Pi")];
 
 /// What the sheet asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]

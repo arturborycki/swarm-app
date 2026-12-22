@@ -6845,7 +6845,7 @@ impl Workspace {
     fn swarm_notification_data(daemon_id: &str, ctx: &AppContext) -> Option<String> {
         let sessions = crate::swarm::sessions::SwarmSessions::as_ref(ctx);
         sessions.host_of(daemon_id).map(|host| {
-            let permission = sessions.awaiting_permission(&host, daemon_id);
+            let permission = sessions.allow_once_key(&host, daemon_id).is_some();
             let context = crate::notification::NotificationContext::SwarmSession {
                 host,
                 session_id: daemon_id.to_string(),
@@ -7553,7 +7553,7 @@ impl Workspace {
         });
     }
 
-    /// Shows whether Claude Code and Codex report to Swarm on this Mac, and offers to set them up
+    /// Shows whether the coding agents report to Swarm on this Mac, and offers to set them up
     /// here and on each connected host (`swarmctl agents`).
     #[cfg(unix)]
     fn set_up_swarm_agents(&mut self, ctx: &mut ViewContext<Self>) {
@@ -7574,7 +7574,7 @@ impl Workspace {
                 format!(" Swarm also sets them up on {}.", hosts.join(", "))
             };
             let text = format!(
-                "Claude Code and Codex can show in Swarm when they're working, waiting for you or done. Swarm adds hooks to ~/.claude/settings.json and a notify program to ~/.codex/config.toml, after backing up each file. Outside Swarm the agents work as before.{hosts_note}\n\nOn this Mac now:\n{status}"
+                "Claude Code, Codex, OpenCode and Pi can show in Swarm when they're working, waiting for you or done. Swarm adds hooks to ~/.claude/settings.json and a notify program to ~/.codex/config.toml, after backing up each file, a plugin to OpenCode and an extension to Pi. Outside Swarm the agents work as before.{hosts_note}\n\nOn this Mac now:\n{status}"
             );
             let install = move |remove: bool| {
                 let swarmctl = swarmctl.clone();

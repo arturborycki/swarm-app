@@ -626,15 +626,10 @@ impl SwarmSessions {
         self.by_host.iter().find(|(_, sessions)| sessions.iter().any(|s| s.id == id)).map(|(h, _)| h.clone())
     }
 
-    /// Whether session `id` on `host` runs Claude Code waiting for permission
-    /// to do something: then a notification can answer yes ("Allow Once").
-    pub fn awaiting_permission(&self, host: &Host, id: &str) -> bool {
-        let Some(status) = self.statuses.get(&(host.clone(), id.to_string())) else { return false };
-        status.headline().is_some_and(|r| {
-            r.state == daemon::StatusState::Blocked
-                && r.kind == Some(daemon::BlockedKind::Permission)
-                && status.app_of(r) == Some("claude-code")
-        })
+    /// The key that says yes, this once, to the coding agent in session `id` on `host`, if it
+    /// waits for permission to do something: then a notification can answer ("Allow Once").
+    pub fn allow_once_key(&self, host: &Host, id: &str) -> Option<&'static [u8]> {
+        allow_once_key(self.statuses.get(&(host.clone(), id.to_string()))?)
     }
 
     /// `host`'s sessions to show in lists: not shells that were exited, which the
@@ -821,8 +816,24 @@ fn record_text(r: &daemon::StatusRecord) -> String {
     text
 }
 
+/// See [`SwarmSessions::allow_once_key`]. The same keys are in `swarmctl` (`lua/extras.rs`).
+fn allow_once_key(status: &daemon::ProgramStatus) -> Option<&'static [u8]> {
+    let r = status.headline()?;
+    if r.state != daemon::StatusState::Blocked || r.kind != Some(daemon::BlockedKind::Permission) {
+        return None;
+    }
+    match status.app_of(r)? {
+        "claude-code" | "opencode" => Some(b"\r"),
+        // Not Codex: it doesn't say what for, and nobody should allow what they can't see.
+        _ => None,
+    }
+}
+
 /// A program's app id as people say it: `claude-code` → "Claude Code".
 fn app_name(app: &str) -> String {
+    if app == "opencode" {
+        return "OpenCode".into();
+    }
     app.split(['-', '_'])
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -988,6 +999,21 @@ mod tests {
         };
         assert_eq!(super::record_text(&r), "Working 40%: Building");
         assert_eq!(super::app_name("claude-code"), "Claude Code");
+        assert_eq!(super::app_name("opencode"), "OpenCode");
+    }
+
+    #[test]
+    fn allow_once_is_for_agents_whose_key_is_known() {
+        use warp_terminal::local_tty::daemon::{BlockedKind, ProgramStatus, StatusRecord, StatusState};
+        let key = |app: &str, kind| {
+            let r = StatusRecord { id: String::new(), state: StatusState::Blocked, kind: Some(kind), progress: None, app: Some(app.into()), title: None, msg: None, updated_ms: 0 };
+            super::allow_once_key(&ProgramStatus { records: vec![r], ..Default::default() })
+        };
+        assert_eq!(key("claude-code", BlockedKind::Permission), Some(&b"\r"[..]));
+        assert_eq!(key("opencode", BlockedKind::Permission), Some(&b"\r"[..]));
+        assert_eq!(key("codex", BlockedKind::Permission), None);
+        assert_eq!(key("opencode", BlockedKind::Question), None);
+        assert_eq!(key("pi", BlockedKind::Permission), None);
     }
 
     #[test]

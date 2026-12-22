@@ -352,6 +352,10 @@ pub(super) fn build_host_shell_command(
     // that of iTerm.
     builder.env("SHELL", shell_starter.logical_shell_path());
 
+    // swarm-term: keeps Atuin's shell setup from replacing this shell with its
+    // own pty proxy and a new shell, which would lose the bootstrap.
+    builder.env("ATUIN_PTY_PROXY_FAILED", "1");
+
     if let Some(window_id) = window_id {
         builder.env("WINDOWID", format!("{window_id}"));
     }
