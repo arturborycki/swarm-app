@@ -75,6 +75,7 @@ pub fn reviewed(path: &Path, sessions: &SwarmSessions) -> Option<Reviewed> {
         Some("codex") => CLIAgent::Codex,
         Some("gemini") => CLIAgent::Gemini,
         Some("opencode") => CLIAgent::OpenCode,
+        Some("pi") => CLIAgent::Pi,
         _ => CLIAgent::Unknown,
     };
     Some(Reviewed { session: s.id.clone(), agent, base: s.ui.get("agent.base").cloned() })

@@ -2965,8 +2965,8 @@ pub(crate) fn app_callbacks(
                     if allow {
                         // Only if it still waits: an answer typed into
                         // anything else could do something else.
-                        if sessions.awaiting_permission(&host, &session_id) {
-                            warp_terminal::local_tty::daemon::write_to_session(host, session_id, b"\r".to_vec());
+                        if let Some(key) = sessions.allow_once_key(&host, &session_id) {
+                            warp_terminal::local_tty::daemon::write_to_session(host, session_id, key.to_vec());
                         }
                         return;
                     }

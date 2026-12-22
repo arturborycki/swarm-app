@@ -61,6 +61,8 @@ fn host_non_bash_command_does_not_set_history_size_sentinels() {
     assert_eq!(env_value(&command, "HISTSIZE"), None);
     assert_eq!(env_value(&command, "WARP_INITIAL_HISTFILESIZE"), None);
     assert_eq!(env_value(&command, "WARP_INITIAL_HISTSIZE"), None);
+    // Or Atuin replaces the shell before it's bootstrapped.
+    assert_eq!(env_value(&command, "ATUIN_PTY_PROXY_FAILED"), Some(Some("1".to_owned())));
 }
 
 #[test]
